@@ -1,6 +1,7 @@
 package com.jipi.ticket_ledger.featureflag.presentation;
 
 import com.jipi.ticket_ledger.auth.infrastructure.JwtTokenProvider;
+import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
 import com.jipi.ticket_ledger.featureflag.application.FeatureFlagService;
 import com.jipi.ticket_ledger.featureflag.domain.QueueMode;
 import com.jipi.ticket_ledger.featureflag.domain.QueueModeSnapshot;
@@ -37,6 +38,9 @@ class AdminFeatureFlagControllerTest {
 
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
+
+    @MockitoBean
+    private JdbcBorrowerRoleContext borrowerRoleContext;
 
     @MockitoBean
     private CsrfOriginFilter csrfOriginFilter;

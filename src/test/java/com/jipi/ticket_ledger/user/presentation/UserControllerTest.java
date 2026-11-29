@@ -1,6 +1,7 @@
 package com.jipi.ticket_ledger.user.presentation;
 
 import com.jipi.ticket_ledger.auth.infrastructure.JwtTokenProvider;
+import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
 import com.jipi.ticket_ledger.global.exception.GlobalExceptionHandler;
 import com.jipi.ticket_ledger.global.security.CsrfOriginFilter;
 import com.jipi.ticket_ledger.user.application.MyPageQueryService;
@@ -52,6 +53,9 @@ class UserControllerTest {
 
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
+
+    @MockitoBean
+    private JdbcBorrowerRoleContext borrowerRoleContext;
 
     @MockitoBean
     private CsrfOriginFilter csrfOriginFilter;

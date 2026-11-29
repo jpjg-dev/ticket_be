@@ -1,5 +1,7 @@
 package com.jipi.ticket_ledger.payment.application.recovery;
 
+import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
+
 import com.jipi.ticket_ledger.global.config.SchedulingConfiguration;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayCircuitState;
 import org.junit.jupiter.api.Test;
@@ -143,7 +145,7 @@ class PaymentRecoverySchedulerPropertiesTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    @Import({SchedulingConfiguration.class, PaymentRecoveryScheduler.class})
+    @Import({SchedulingConfiguration.class, PaymentRecoveryScheduler.class, JdbcBorrowerRoleContext.class})
     static class SchedulerTestConfiguration {
 
         @Bean

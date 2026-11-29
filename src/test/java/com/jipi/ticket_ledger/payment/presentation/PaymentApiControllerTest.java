@@ -1,6 +1,7 @@
 package com.jipi.ticket_ledger.payment.presentation;
 
 import com.jipi.ticket_ledger.auth.infrastructure.JwtTokenProvider;
+import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
 import com.jipi.ticket_ledger.global.exception.ForbiddenAccessException;
 import com.jipi.ticket_ledger.global.exception.GlobalExceptionHandler;
 import com.jipi.ticket_ledger.global.security.CsrfOriginFilter;
@@ -62,6 +63,9 @@ class PaymentApiControllerTest {
 
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
+
+    @MockitoBean
+    private JdbcBorrowerRoleContext borrowerRoleContext;
 
     @MockitoBean
     private CsrfOriginFilter csrfOriginFilter;
