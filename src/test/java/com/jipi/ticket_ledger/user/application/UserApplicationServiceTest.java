@@ -127,8 +127,8 @@ class UserApplicationServiceTest {
         assertEquals(200L, response.payments().get(1).paymentId());
         assertEquals("CANCELED", response.payments().get(1).status());
 
-        verify(reservationRepository, never()).findByReservationGroupId(10L);
-        verify(reservationRepository, never()).findByReservationGroupId(20L);
+        verify(reservationRepository, never()).findByReservationGroupIdWithSeat(10L);
+        verify(reservationRepository, never()).findByReservationGroupIdWithSeat(20L);
     }
 
     @Test

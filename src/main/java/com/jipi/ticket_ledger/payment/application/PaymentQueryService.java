@@ -31,7 +31,7 @@ public class PaymentQueryService {
 
     @Transactional(readOnly = true)
     public List<Reservation> getReservations(Long reservationGroupId) {
-        List<Reservation> reservations = reservationRepository.findByReservationGroupId(reservationGroupId);
+        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(reservationGroupId);
         if (reservations.isEmpty()) {
             throw new EntityNotFoundException("예매를 찾을 수 없습니다.");
         }

@@ -270,7 +270,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         }
 
         ReservationGroup group = reservationGroupRepository.findById(fixture.reservationGroupId).orElseThrow();
-        List<Reservation> reservations = reservationRepository.findByReservationGroupId(fixture.reservationGroupId);
+        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(fixture.reservationGroupId);
         List<Seat> seats = seatRepository.findAllById(fixture.seatIds);
         Payment payment = paymentRepository.findByReservationGroupId(fixture.reservationGroupId).orElse(null);
         if (payment != null) {
@@ -408,7 +408,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
 
         Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
         ReservationGroup group = reservationGroupRepository.findById(fixture.reservationGroupId).orElseThrow();
-        List<Reservation> reservations = reservationRepository.findByReservationGroupId(fixture.reservationGroupId);
+        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(fixture.reservationGroupId);
         List<Seat> seats = seatRepository.findAllById(fixture.seatIds);
         long paymentCount = paymentRepository.findAll().stream()
                 .filter(candidate -> candidate.getReservationGroup().getId().equals(fixture.reservationGroupId))
@@ -487,7 +487,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
 
         Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
         ReservationGroup group = reservationGroupRepository.findById(fixture.reservationGroupId).orElseThrow();
-        List<Reservation> reservations = reservationRepository.findByReservationGroupId(fixture.reservationGroupId);
+        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(fixture.reservationGroupId);
         List<Seat> seats = seatRepository.findAllById(fixture.seatIds);
 
         assertEquals(PaymentStatus.APPROVED, payment.getStatus());
@@ -536,7 +536,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
 
         Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
         ReservationGroup group = reservationGroupRepository.findById(fixture.reservationGroupId).orElseThrow();
-        List<Reservation> reservations = reservationRepository.findByReservationGroupId(fixture.reservationGroupId);
+        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(fixture.reservationGroupId);
         List<Seat> seats = seatRepository.findAllById(fixture.seatIds);
 
         assertEquals(PaymentStatus.FAILED, payment.getStatus());
@@ -1328,7 +1328,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
 
         Payment payment = paymentRepository.findById(approved.getId()).orElseThrow();
         ReservationGroup group = reservationGroupRepository.findById(fixture.reservationGroupId).orElseThrow();
-        List<Reservation> reservations = reservationRepository.findByReservationGroupId(fixture.reservationGroupId);
+        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(fixture.reservationGroupId);
         List<Seat> seats = seatRepository.findAllById(fixture.seatIds);
 
         // 락을 PG 호출 밖으로 뺀 중간 상태 설계에서는 두 요청이 같은 멱등키로 PG 취소를 재호출할 수 있고
@@ -1385,7 +1385,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
 
         Payment payment = paymentRepository.findById(fixture.paymentId).orElseThrow();
         ReservationGroup group = reservationGroupRepository.findById(fixture.fixture.reservationGroupId).orElseThrow();
-        List<Reservation> reservations = reservationRepository.findByReservationGroupId(fixture.fixture.reservationGroupId);
+        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(fixture.fixture.reservationGroupId);
         List<Seat> seats = seatRepository.findAllById(fixture.fixture.seatIds);
 
         assertEquals(PaymentStatus.CANCELED, payment.getStatus());
@@ -1642,7 +1642,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         List<PaymentOutboxEvent> approvedEvents =
                 paymentOutboxEventRepository.findAllByPaymentIdOrderByIdAsc(approved.getId());
 
-        List<Reservation> confirmedReservations = reservationRepository.findByReservationGroupId(fixture.reservationGroupId);
+        List<Reservation> confirmedReservations = reservationRepository.findByReservationGroupIdWithSeat(fixture.reservationGroupId);
         List<Seat> bookedSeats = seatRepository.findAllById(fixture.seatIds);
 
         assertEquals(PaymentStatus.APPROVED, approved.getStatus());
@@ -1669,7 +1669,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
                 paymentOutboxEventRepository.findAllByPaymentIdOrderByIdAsc(approved.getId());
 
         Payment canceled = paymentRepository.findById(approved.getId()).orElseThrow();
-        List<Reservation> canceledReservations = reservationRepository.findByReservationGroupId(fixture.reservationGroupId);
+        List<Reservation> canceledReservations = reservationRepository.findByReservationGroupIdWithSeat(fixture.reservationGroupId);
         List<Seat> releasedSeats = seatRepository.findAllById(fixture.seatIds);
 
         assertEquals(PaymentStatus.CANCELED, canceled.getStatus());

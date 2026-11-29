@@ -102,6 +102,7 @@
 
 - [x] group 안의 모든 `Reservation`이 `PENDING`이면 `Payment`가 `READY`로 생성됩니다.
 - [x] `Payment.amount`는 그룹에 포함된 `Seat.price` 합계 기준으로 저장됩니다.
+- [x] 그룹의 예약을 읽을 때 좌석을 함께 읽어, 좌석 수와 무관하게 쿼리 1회입니다(N+1 없음, 좌석 3개 기준 4회 → 1회).
 - [x] `Payment.orderId`가 생성됩니다.
 - [x] 동일 `reservationGroupId` 재요청 시 기존 `Payment`를 재사용합니다.
 - [x] 동일 `reservationGroupId` 재요청 후에도 결제 row는 1건만 유지됩니다.

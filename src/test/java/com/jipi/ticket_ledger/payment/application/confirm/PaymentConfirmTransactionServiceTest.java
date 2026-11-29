@@ -51,7 +51,7 @@ class PaymentConfirmTransactionServiceTest {
         Payment payment = new Payment(group, 10000, NOW.minusSeconds(1), "order-marker", "KRW");
 
         when(paymentRepository.findByOrderIdForUpdate("order-marker")).thenReturn(Optional.of(payment));
-        when(reservationRepository.findByReservationGroupId(group.getId())).thenReturn(List.of(reservation));
+        when(reservationRepository.findByReservationGroupIdWithSeat(group.getId())).thenReturn(List.of(reservation));
 
         ConfirmingPayment marked = transactionService.markConfirming("pay-key", "order-marker", 11000);
 

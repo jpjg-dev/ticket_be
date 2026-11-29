@@ -202,7 +202,7 @@ class PaymentCancelTransactionServiceTest {
         payment.startCanceling(java.time.Instant.now());
 
         when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
-        when(reservationRepository.findByReservationGroupId(reservation.getReservationGroup().getId()))
+        when(reservationRepository.findByReservationGroupIdWithSeat(reservation.getReservationGroup().getId()))
                 .thenReturn(List.of(reservation));
 
         transactionService.applyDecision(

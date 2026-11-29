@@ -97,7 +97,7 @@ public class PaymentConfirmTransactionService {
     }
 
     private List<Reservation> getReservationsForPayment(Payment payment) {
-        List<Reservation> reservations = reservationRepository.findByReservationGroupId(payment.getReservationGroup().getId());
+        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(payment.getReservationGroup().getId());
         if (reservations.isEmpty()) {
             throw new EntityNotFoundException("예매를 찾을 수 없습니다.");
         }

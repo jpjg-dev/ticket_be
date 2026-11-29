@@ -144,7 +144,7 @@ class PaymentServiceTest {
         Payment existingPayment = new Payment(reservationGroup, 10000, NOW, "order-ready-1", "KRW");
 
         when(reservationGroupRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(reservationGroup));
-        when(reservationRepository.findByReservationGroupId(1L)).thenReturn(List.of(reservation));
+        when(reservationRepository.findByReservationGroupIdWithSeat(1L)).thenReturn(List.of(reservation));
         when(paymentRepository.findByReservationGroupIdForUpdate(1L)).thenReturn(Optional.of(existingPayment));
 
         Payment readyPayment = paymentService.readyPayment(1L);
@@ -164,7 +164,7 @@ class PaymentServiceTest {
         Payment existingPayment = new Payment(reservationGroup, 10000, NOW, "order-ready-2", "KRW");
 
         when(reservationGroupRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(reservationGroup));
-        when(reservationRepository.findByReservationGroupId(1L)).thenReturn(List.of(reservation));
+        when(reservationRepository.findByReservationGroupIdWithSeat(1L)).thenReturn(List.of(reservation));
         when(paymentRepository.findByReservationGroupIdForUpdate(1L)).thenReturn(Optional.empty());
         when(paymentRepository.findByReservationGroupId(1L))
                 .thenReturn(Optional.empty())
@@ -571,7 +571,7 @@ class PaymentServiceTest {
     }
 
     private void stubReservationsForPayment(Payment payment, Reservation... reservations) {
-        when(reservationRepository.findByReservationGroupId(payment.getReservationGroup().getId()))
+        when(reservationRepository.findByReservationGroupIdWithSeat(payment.getReservationGroup().getId()))
                 .thenReturn(List.of(reservations));
     }
 
