@@ -19,11 +19,9 @@ import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -95,19 +93,5 @@ class ReservationExpirationServiceTest {
         inOrder.verify(transactionService).expireGroup(3L, "SCHEDULER");
         verify(metrics, org.mockito.Mockito.times(2)).record("SCHEDULER", "expired");
         verify(metrics).record("SCHEDULER", "failed");
-    }
-
-    @Test
-    @DisplayName("expireByScheduleId: 요청 경로의 실패는 호출자에게 전파한다")
-    void expireByScheduleIdPropagatesFailure() {
-        when(reservationGroupRepository.findExpiredPendingIdsByScheduleId(eq(10L), any(Instant.class)))
-                .thenReturn(List.of(1L, 2L));
-        when(transactionService.expireGroup(1L, "SEAT_QUERY"))
-                .thenThrow(new IllegalStateException("expiration failed"));
-
-        assertThrows(IllegalStateException.class, () -> reservationExpirationService.expireByScheduleId(10L));
-
-        verify(transactionService, never()).expireGroup(2L, "SEAT_QUERY");
-        verify(metrics).record("SEAT_QUERY", "failed");
     }
 }

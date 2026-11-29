@@ -23,55 +23,40 @@ public class ReservationExpirationService {
     @Value("${reservation.expire-scheduler.batch-size}")
     private int batchSize;
 
-    // 스케줄러 후보 조회에는 batch-size를 적용하고, 실제 만료는 그룹마다 독립 트랜잭션으로 처리한다.
+    // 지표·로그 태그(reservation_expiration_group_total{trigger="scheduler"}) 호환을 위해 값을 유지한다.
+    private static final String TRIGGER = "SCHEDULER";
+
+    // 만료 정리의 유일한 경로(스케줄러). 후보 조회에는 batch-size를 적용하고, 실제 만료는 그룹마다 독립 트랜잭션으로 처리한다.
     // 한 건이 실패해도 나머지 후보는 계속 처리하며, 실패 건은 다음 주기에 다시 조회된다.
+    // 그룹 하나를 만료하는 규칙(락 순서·상태 재확인·CONFIRMING 양보)은 transactionService.expireGroup 한 곳에 둔다.
     public int expireAll() {
-        return expireGroups(
-                reservationGroupRepository.findExpiredPendingIds(clock.instant(), PageRequest.of(0, batchSize)),
-                "SCHEDULER",
-                true
-        );
-    }
-
-    // 회차 단위 즉시 만료. 좌석 조회 경로에서는 더 이상 호출하지 않는다(만료 정리는 expireAll 스케줄러 전담).
-    // 현재는 만료-승인 경합을 재현하는 통합 테스트만 사용한다.
-    public int expireByScheduleId(Long scheduleId) {
-        return expireGroups(
-                reservationGroupRepository.findExpiredPendingIdsByScheduleId(scheduleId, clock.instant()),
-                "SEAT_QUERY",
-                false
-        );
-    }
-
-    private int expireGroups(List<Long> expiredGroupIds, String trigger, boolean continueOnFailure) {
+        List<Long> expiredGroupIds =
+                reservationGroupRepository.findExpiredPendingIds(clock.instant(), PageRequest.of(0, batchSize));
         int expiredCount = 0;
         int skippedCount = 0;
         int failedCount = 0;
 
         for (Long reservationGroupId : expiredGroupIds) {
             try {
-                int groupExpiredCount = transactionService.expireGroup(reservationGroupId, trigger);
+                int groupExpiredCount = transactionService.expireGroup(reservationGroupId, TRIGGER);
                 if (groupExpiredCount > 0) {
                     expiredCount += groupExpiredCount;
-                    metrics.record(trigger, "expired");
+                    metrics.record(TRIGGER, "expired");
                 } else {
                     skippedCount++;
-                    metrics.record(trigger, "skipped");
+                    metrics.record(TRIGGER, "skipped");
                 }
             } catch (RuntimeException exception) {
                 failedCount++;
-                metrics.record(trigger, "failed");
+                metrics.record(TRIGGER, "failed");
                 log.error("Expire reservation group failed. trigger={} reservationGroupId={} reason={}",
-                        trigger, reservationGroupId, exception.getMessage(), exception);
-                if (!continueOnFailure) {
-                    throw exception;
-                }
+                        TRIGGER, reservationGroupId, exception.getMessage(), exception);
             }
         }
 
         if (!expiredGroupIds.isEmpty()) {
             log.info("Expire reservation batch finished. trigger={} candidateGroupCount={} expiredReservationCount={} skippedGroupCount={} failedGroupCount={}",
-                    trigger, expiredGroupIds.size(), expiredCount, skippedCount, failedCount);
+                    TRIGGER, expiredGroupIds.size(), expiredCount, skippedCount, failedCount);
         }
         return expiredCount;
     }

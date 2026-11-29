@@ -22,7 +22,7 @@ import com.jipi.ticket_ledger.payment.application.recovery.PaymentRecoveryServic
 import com.jipi.ticket_ledger.payment.presentation.PaymentApiController;
 import com.jipi.ticket_ledger.payment.presentation.dto.ConfirmPaymentRequest;
 import com.jipi.ticket_ledger.payment.presentation.dto.ConfirmPaymentResponse;
-import com.jipi.ticket_ledger.reservation.application.ReservationExpirationService;
+import com.jipi.ticket_ledger.reservation.application.ReservationExpirationTransactionService;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroupRepository;
@@ -90,7 +90,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     private PaymentApiController payMentController;
 
     @Autowired
-    private ReservationExpirationService reservationExpirationService;
+    private ReservationExpirationTransactionService expirationTransactionService;
 
     @Autowired
     private PaymentRepository paymentRepository;
@@ -258,7 +258,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
             });
             Future<Integer> expirationFuture = executor.submit(() -> {
                 startLatch.await();
-                return reservationExpirationService.expireByScheduleId(fixture.scheduleId);
+                return expirationTransactionService.expireGroup(fixture.reservationGroupId, "SCHEDULER");
             });
 
             startLatch.countDown();
@@ -472,7 +472,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
             }
 
             Future<Integer> expirationFuture = executor.submit(
-                    () -> reservationExpirationService.expireByScheduleId(fixture.scheduleId)
+                    () -> expirationTransactionService.expireGroup(fixture.reservationGroupId, "SCHEDULER")
             );
 
             assertEquals(0, expirationFuture.get(10, TimeUnit.SECONDS));
@@ -518,7 +518,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
             });
             Future<Integer> expirationFuture = executor.submit(() -> {
                 startLatch.await();
-                return reservationExpirationService.expireByScheduleId(fixture.scheduleId);
+                return expirationTransactionService.expireGroup(fixture.reservationGroupId, "SCHEDULER");
             });
 
             startLatch.countDown();
@@ -1342,7 +1342,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("cancelPayment: 취소 중 같은 회차 만료가 실행되어도 확정된 group은 만료 후보가 아니므로 데드락 없이 빠진다")
+    @DisplayName("cancelPayment: 취소 중 같은 그룹 만료가 실행되어도 락 후 재확인으로 확정된 group을 건너뛰어 데드락 없이 빠진다")
     void cancelPaymentDoesNotDeadlockWithConcurrentExpiration() throws Exception {
         ApprovedPaymentFixture fixture = createApprovedPaymentFixture("pay-key-cancel-expire");
         int totalAmountWithVat = amountWithVat(fixture.fixture.price);
@@ -1372,7 +1372,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
             assertTrue(cancelReachedPg.await(10, TimeUnit.SECONDS), "취소 요청이 PG 호출 지점까지 진입해야 합니다.");
 
             Future<Integer> expirationFuture = executor.submit(
-                    () -> reservationExpirationService.expireByScheduleId(fixture.fixture.scheduleId)
+                    () -> expirationTransactionService.expireGroup(fixture.fixture.reservationGroupId, "SCHEDULER")
             );
 
             assertEquals(0, expirationFuture.get(10, TimeUnit.SECONDS));
@@ -1511,7 +1511,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("만료 스케줄러: CANCELING(group CONFIRMED) 결제는 만료 후보가 아니므로 건드리지 않는다")
+    @DisplayName("만료: CANCELING(group CONFIRMED) 결제는 락 후 재확인으로 건너뛰어 건드리지 않는다")
     void expirationDoesNotTouchCancelingPayment() {
         ApprovedPaymentFixture fixture = createApprovedPaymentFixture("pay-key-cancel-expire-skip");
 
@@ -1524,7 +1524,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
         assertEquals(PaymentStatus.CANCELING, paymentRepository.findById(fixture.paymentId).orElseThrow().getStatus());
 
-        int expiredCount = reservationExpirationService.expireByScheduleId(fixture.fixture.scheduleId);
+        int expiredCount = expirationTransactionService.expireGroup(fixture.fixture.reservationGroupId, "SCHEDULER");
 
         assertEquals(0, expiredCount);
         assertPaymentHeldCanceling(fixture);

@@ -7,7 +7,6 @@ import com.jipi.ticket_ledger.event.domain.EventRepository;
 import com.jipi.ticket_ledger.event.domain.Schedule;
 import com.jipi.ticket_ledger.event.domain.ScheduleRepository;
 import com.jipi.ticket_ledger.event.presentation.EventController;
-import com.jipi.ticket_ledger.reservation.domain.ReservationGroupRepository;
 import com.jipi.ticket_ledger.seat.domain.Seat;
 import com.jipi.ticket_ledger.seat.domain.SeatRepository;
 import com.jipi.ticket_ledger.support.PostgresTestContainerSupport;
@@ -121,9 +120,6 @@ class SeatConnectionLifetimeProbeTest extends PostgresTestContainerSupport {
     private SeatRepository seatRepository;
 
     @Autowired
-    private ReservationGroupRepository reservationGroupRepository;
-
-    @Autowired
     private PlatformTransactionManager transactionManager;
 
     @Autowired
@@ -165,9 +161,6 @@ class SeatConnectionLifetimeProbeTest extends PostgresTestContainerSupport {
 
         fixture = created.get();
         assertNotNull(fixture);
-        assertTrue(reservationGroupRepository
-                .findExpiredPendingIdsByScheduleId(fixture.scheduleId(), Instant.now())
-                .isEmpty());
         RECORDER.reset();
     }
 

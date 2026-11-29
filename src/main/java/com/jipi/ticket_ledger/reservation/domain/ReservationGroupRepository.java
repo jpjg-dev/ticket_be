@@ -33,20 +33,6 @@ public interface ReservationGroupRepository extends JpaRepository<ReservationGro
             """)
     List<Long> findExpiredPendingIds(@Param("time") Instant time, Pageable pageable);
 
-    // 운영 경로에서는 호출하지 않는다. 만료-승인 경합 테스트가 트랜잭션 안 CONFIRMING 건너뛰기를 재현하도록
-    // 의도적으로 CONFIRMING 그룹을 걸러내지 않는다(findExpiredPendingIds 와 다름).
-    @Query("""
-            select distinct r.reservationGroup.id
-            from Reservation r
-            where r.seat.schedule.id = :scheduleId
-              and r.reservationGroup.status = com.jipi.ticket_ledger.reservation.domain.ReservationGroupStatus.PENDING
-              and r.reservationGroup.expiresAt <= :time
-            """)
-    List<Long> findExpiredPendingIdsByScheduleId(
-            @Param("scheduleId") Long scheduleId,
-            @Param("time") Instant time
-    );
-
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select rg from ReservationGroup rg where rg.id = :reservationGroupId")
     Optional<ReservationGroup> findByIdForUpdate(@Param("reservationGroupId") Long reservationGroupId);
