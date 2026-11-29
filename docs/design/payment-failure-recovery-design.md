@@ -170,9 +170,11 @@ reservation.expire-scheduler.batch-size
 
 ## 만료 스케줄러와의 경합
 
-- **만료 스케줄러는 결제가 `CONFIRMING`/`CANCELING`인 예약의 좌석을 풀지 않습니다.** 두 회색지대는 예매가 각각 `PENDING`(승인 진행)/`CONFIRMED`(취소 진행)를 유지하고 만료 대상 조건(결제 `READY` + 예매 `PENDING`)에 걸리지 않아 자연히 면제됩니다. `CANCELING`은 아직 `CONFIRMED`/`BOOKED`라 좌석이 유효하므로, 오래 남아도 이중 판매·돈 손실이 없습니다.
-- 생애주기 분리: 만료는 결제 `READY`(시도 안 함)인 예약을, 보정은 `CONFIRMING`/`CANCELING`을 다룹니다.
-- 겹쳐도 락 순서 일관(`Payment` 먼저) + 상태 재확인으로 데드락·중복 처리를 막습니다.
+- **만료 스케줄러는 결제가 `CONFIRMING`/`CANCELING`인 예약의 좌석을 풀지 않습니다.**
+  - `CONFIRMING`: 예매는 `PENDING`이지만 만료 후보 쿼리가 `CONFIRMING` 결제가 걸린 그룹을 제외합니다(`not exists`). 후보에 포함한 뒤 건너뛰면 그런 그룹이 매 주기 페이지 앞자리를 차지해, batch-size 이상 쌓일 때(PG 장애, 수동 보류) 다른 만료 그룹이 처리되지 못하기 때문입니다.
+  - `CANCELING`: 예매가 `CONFIRMED`라 `PENDING` 조건에 걸리지 않아 자연히 면제됩니다. 좌석이 `BOOKED`로 유효하므로 오래 남아도 이중 판매·돈 손실이 없습니다.
+- 생애주기 분리: 만료는 결제가 `CONFIRMING`이 아닌(결제 없음, `READY`, 만료 전 실패로 남은 `FAILED`) `PENDING` 예약을, 보정은 `CONFIRMING`/`CANCELING`을 처음부터 끝까지 다룹니다. 보정이 실패로 끝나면 그룹 만료와 좌석 해제도 보정이 직접 수행합니다.
+- 후보 조회 직후 결제가 `CONFIRMING`으로 바뀌는 경합은 만료 트랜잭션이 막습니다. 락 순서 일관(`Payment` 먼저) + 상태 재확인으로 `CONFIRMING`이면 건너뛰므로 데드락·중복 처리도 없습니다. 후보 쿼리 필터는 처리 효율, 트랜잭션 안 재확인은 정합성을 담당합니다.
 
 ## 멱등키 배타성 불변식
 
