@@ -225,6 +225,7 @@ TicketLedger 백엔드는 **인기 공연 오픈 시점의 예약·결제 정합
 | `payment_gray_zone_recovery_total` | `operation`, `outcome` | 보정 시도의 결과 분포(승인 확정, 실패 정리, 환불 후 실패, 수동 보류 등) |
 | `payment_gray_zone_pg_failure_total` | `operation`, `call` | PG 조회/승인/취소 호출이 결과 불명으로 끝난 횟수 |
 | `payment_gray_zone_backlog` | `status` | 스케줄러 한 주기 기준 `CONFIRMING`/`CANCELING` 잔존 건수 |
+| `payment_gray_zone_oldest_age_seconds` | `status` | 가장 오래 머문 `CONFIRMING`/`CANCELING` 결제의 체류 시간(초). 장기 체류 알림 기준 |
 | `reservation_expiration_group_total` | `trigger`, `outcome` | 예약 그룹 만료 처리 결과(`expired`, `skipped`, `failed`) |
 
 결제 이벤트 파이프라인은 다음 지표로 추적합니다.

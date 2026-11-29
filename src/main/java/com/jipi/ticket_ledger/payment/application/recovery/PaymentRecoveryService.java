@@ -17,7 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Predicate;
 
 @Service
@@ -151,6 +153,15 @@ public class PaymentRecoveryService {
         long confirming = paymentRepository.countByStatus(PaymentStatus.CONFIRMING);
         long canceling = paymentRepository.countByStatus(PaymentStatus.CANCELING);
         paymentRecoveryMetrics.updateBacklog(confirming, canceling);
+
+        Instant now = clock.instant();
+        paymentRecoveryMetrics.updateOldestAge(
+                ageSeconds(paymentRepository.findOldestConfirmingAt(), now),
+                ageSeconds(paymentRepository.findOldestCancelingAt(), now));
+    }
+
+    private static long ageSeconds(Optional<Instant> oldest, Instant now) {
+        return oldest.map(enteredAt -> Math.max(0L, Duration.between(enteredAt, now).getSeconds())).orElse(0L);
     }
 
     /**

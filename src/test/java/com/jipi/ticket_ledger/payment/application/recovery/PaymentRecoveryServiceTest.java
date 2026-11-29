@@ -214,6 +214,19 @@ class PaymentRecoveryServiceTest {
         service.updateBacklogGauges();
 
         verify(metrics).updateBacklog(3L, 5L);
+        // 대상이 없으면 체류 시간은 0
+        verify(metrics).updateOldestAge(0L, 0L);
+    }
+
+    @Test
+    @DisplayName("updateBacklogGauges: 가장 오래된 CONFIRMING/CANCELING 진입 시각으로 체류 시간(초)을 계산한다")
+    void updateBacklogGaugesReflectsOldestAge() {
+        when(paymentRepository.findOldestConfirmingAt()).thenReturn(Optional.of(NOW.minusSeconds(900)));
+        when(paymentRepository.findOldestCancelingAt()).thenReturn(Optional.of(NOW.minusSeconds(30)));
+
+        service.updateBacklogGauges();
+
+        verify(metrics).updateOldestAge(900L, 30L);
     }
 
     @Test

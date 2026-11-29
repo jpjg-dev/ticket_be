@@ -21,6 +21,13 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     long countByStatus(PaymentStatus status);
 
+    // 회색지대 장기 체류 관측용: 가장 오래된 진입 시각. 대상이 없으면 empty.
+    @Query("select min(p.confirmingAt) from Payment p where p.status = com.jipi.ticket_ledger.payment.domain.PaymentStatus.CONFIRMING")
+    Optional<Instant> findOldestConfirmingAt();
+
+    @Query("select min(p.cancelingAt) from Payment p where p.status = com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELING")
+    Optional<Instant> findOldestCancelingAt();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payment p where p.reservationGroup.id = :reservationGroupId")
     Optional<Payment> findByReservationGroupIdForUpdate(Long reservationGroupId);

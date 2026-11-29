@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>payment_gray_zone_recovery_total{operation, outcome} — 보정 결과(approved/canceled/held_manual/…)</li>
  *   <li>payment_gray_zone_pg_failure_total{operation, call} — 외부 PG 호출 실패(lookup/cancel)</li>
  *   <li>payment_gray_zone_backlog{status} — CONFIRMING/CANCELING 잔량(스케줄러 주기마다 AtomicLong 갱신)</li>
+ *   <li>payment_gray_zone_oldest_age_seconds{status} — 가장 오래 머문 CONFIRMING/CANCELING 의 체류 시간(없으면 0)</li>
  * </ul>
  */
 @Component
@@ -24,6 +25,7 @@ public class PaymentRecoveryMetrics {
     private static final String RECOVERY_TOTAL = "payment_gray_zone_recovery_total";
     private static final String PG_FAILURE = "payment_gray_zone_pg_failure_total";
     private static final String BACKLOG = "payment_gray_zone_backlog";
+    private static final String OLDEST_AGE = "payment_gray_zone_oldest_age_seconds";
 
     private static final String CONFIRM = "confirm";
     private static final String CANCEL = "cancel";
@@ -32,9 +34,22 @@ public class PaymentRecoveryMetrics {
     private final MeterRegistry registry;
     private final AtomicLong confirmingBacklog = new AtomicLong();
     private final AtomicLong cancelingBacklog = new AtomicLong();
+    private final AtomicLong confirmingOldestAgeSeconds = new AtomicLong();
+    private final AtomicLong cancelingOldestAgeSeconds = new AtomicLong();
 
     public PaymentRecoveryMetrics(MeterRegistry registry) {
         this.registry = registry;
+        Gauge.builder(OLDEST_AGE, confirmingOldestAgeSeconds, AtomicLong::doubleValue)
+                .tag("status", "confirming")
+                .description("가장 오래 머문 CONFIRMING 결제의 체류 시간(초)")
+                .register(registry);
+        Gauge.builder(OLDEST_AGE, cancelingOldestAgeSeconds, AtomicLong::doubleValue)
+                .tag("status", "canceling")
+                .description("가장 오래 머문 CANCELING 결제의 체류 시간(초)")
+                .register(registry);
+        // 수동 보류 알림은 increase() 기반이라, 첫 증가(시계열 생성 0→1)를 놓치지 않도록 0으로 미리 등록한다.
+        registry.counter(RECOVERY_TOTAL, "operation", CONFIRM, "outcome", "held_manual");
+        registry.counter(RECOVERY_TOTAL, "operation", CANCEL, "outcome", "held_manual");
         Gauge.builder(BACKLOG, confirmingBacklog, AtomicLong::doubleValue)
                 .tag("status", "confirming")
                 .description("CONFIRMING 상태로 남아 보정을 기다리는 결제 수")
@@ -79,6 +94,12 @@ public class PaymentRecoveryMetrics {
     public void updateBacklog(long confirming, long canceling) {
         confirmingBacklog.set(confirming);
         cancelingBacklog.set(canceling);
+    }
+
+    /** 스케줄러 주기마다 회색지대 최장 체류 시간을 갱신한다. 장기 체류 알림(Prometheus 규칙)의 근거 지표다. */
+    public void updateOldestAge(long confirmingAgeSeconds, long cancelingAgeSeconds) {
+        confirmingOldestAgeSeconds.set(confirmingAgeSeconds);
+        cancelingOldestAgeSeconds.set(cancelingAgeSeconds);
     }
 
     private void recoveryTotal(String operation, String outcome) {

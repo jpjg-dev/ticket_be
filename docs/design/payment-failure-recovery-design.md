@@ -189,6 +189,31 @@ confirm/cancel 두 회색지대를 대칭 이름으로 노출하는 얇은 래�
 | `payment_gray_zone_recovery_total` | `operation`=confirm\|cancel, `outcome` | 보정 결과(approved/canceled/held_manual/…) |
 | `payment_gray_zone_pg_failure_total` | `operation`, `call`=lookup\|cancel | 외부 PG 호출 실패 |
 | `payment_gray_zone_backlog` | `status`=confirming\|canceling | 회색지대 잔량 |
+| `payment_gray_zone_oldest_age_seconds` | `status`=confirming\|canceling | 가장 오래 머문 결제의 체류 시간(초). 대상이 없으면 0 |
+
+### 장기 체류 알림과 수동 확인 절차
+
+Prometheus rule(`ticket_infra/monitoring/prometheus/rules/payment-gray-zone.yml`)이 두 신호를 평가합니다.
+
+| 알림 | 조건 | 의미 |
+| --- | --- | --- |
+| `PaymentGrayZoneHoldManualDetected` (critical) | 최근 10분 `held_manual` 결과 증가 | 보정이 자동 결정을 못 했습니다(`orderId` 불일치, 알 수 없는 PG 상태). 좌석이 `HELD`로 묶여 있습니다. |
+| `PaymentGrayZoneOldestExceeded` (warning) | 최장 체류 10분 초과가 5분 지속 | 정상 승인은 수 초, 회색지대도 grace(1분) + 보정 주기(1분) 안에 수렴하므로 보정이 진행되지 못하는 상태입니다. |
+
+수동 확인 절차:
+
+1. 보정 로그(`requires manual review`)에서 `paymentId`, `orderId`, PG `orderId`·상태를 확인합니다. `paymentKey`는 마스킹되어 있습니다.
+2. 체류 알림이면 먼저 PG 조회 Circuit Breaker 상태와 PG 장애 여부를 확인합니다. PG가 복구되면 다음 보정 주기에 자동 수렴하므로 상태를 직접 바꾸지 않습니다.
+3. 수동 보류이면 PG 관리 화면에서 실제 결제 상태를 확인합니다. 자동 수렴 여부는 operation마다 다릅니다.
+   - `confirm`(`CONFIRMING`): PG 상태가 알 수 없는 상태에서 벗어나고 `orderId`가 일치하면 다음 주기가 처리합니다(처리 중이면 재조회, 실패·취소면 실패 정리, 승인이면 확정 또는 환불 후 실패). `orderId` 불일치는 계속 보류됩니다.
+   - `cancel`(`CANCELING`): PG가 아직 승인 상태면 같은 멱등키로 재취소하고, 전액 취소이면서 결제 정보가 일치하면 `CANCELED`로 확정합니다. PG `FAILED`, 부분 취소(잔액 남음), `paymentKey`·금액·통화 불일치는 자동으로 풀리지 않으므로 4번으로 갑니다.
+4. 자동으로 풀리지 않는 건은 PG 측 조치를 먼저 확정한 뒤, 도메인 메서드의 전이 의미와 같은 목표 상태로 한 트랜잭션에서 정리합니다. 처리 내역은 운영 기록으로 남깁니다.
+   - `CONFIRMING` 보류: PG 환불 확인 후 결제 `FAILED`, 예매 그룹·예약 `EXPIRED`, 좌석 `HELD -> AVAILABLE`(`Payment.fail`, `ReservationGroup.expire`, `Seat.release` 의미).
+   - `CANCELING` 보류: PG 전액 취소 확인 후 결제 `CANCELED`, 예매 그룹·예약 `CANCELED`, 좌석 `BOOKED -> AVAILABLE`(`Payment.cancel`, 예약 취소, `Seat.releaseBooked` 의미). 그룹이 `CONFIRMED`이므로 `FAILED`/`EXPIRED` 전이는 도메인이 허용하지 않습니다.
+
+현재 수동 정리용 관리자 API가 없어 4번은 위 목표 상태를 직접 적용하는 절차입니다. 반복되면 도메인 메서드를 그대로 호출하는 관리자 조치 API를 후속으로 검토합니다.
+
+지표 갱신이 실패하면 스케줄러가 예외를 삼키고 게이지는 마지막 값을 유지합니다(backlog와 같은 동작). 스케줄러 정지나 DB 장애 시 체류 알림이 오래된 값으로 계속 울리거나 침묵할 수 있으므로, 알림을 볼 때 스케줄러 로그도 함께 확인합니다.
 
 - `backlog` gauge는 `AtomicLong`을 스케줄러 주기마다 `countByStatus`로 갱신합니다. Prometheus 스크레이프 시 DB 조회가 없습니다(트레이드오프 5).
 - **동기 취소는 메트릭을 기록하지 않습니다**(메트릭 스코프가 "보정"). 사용자 취소 볼륨은 backlog gauge로 간접 관측합니다(트레이드오프 8).
@@ -233,14 +258,15 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 
 | 후보 | 이유 |
 | --- | --- |
-| `orderId` 불일치 보류 건 알림/지표화 | 현재 `log.error`만 남깁니다. 운영 규모가 커지면 모니터링 지표·알림으로 승격할 후보입니다. |
-| 인덱스 후보 | `payments(status, confirming_at)` / `(status, canceling_at)`가 없어 주기당 status 기준 조회가 4회(stale 2 + count 2) 발생합니다. 저볼륨에선 무해하지만, 볼륨이 커지면 부분/복합 인덱스를 검토합니다(트레이드오프 6). |
+| 수동 정리용 관리자 API | 수동 보류 건은 지표·알림으로 발견하지만 정리는 수동 절차입니다. 반복되면 도메인 메서드를 쓰는 관리자 조치 API를 검토합니다. |
+| 인덱스 후보 | `payments(status, confirming_at)` / `(status, canceling_at)`가 없어 주기당 status 기준 조회가 6회(stale 2 + count 2 + 최장 체류 2) 발생합니다. 저볼륨에선 무해하지만, 볼륨이 커지면 부분/복합 인덱스를 검토합니다(트레이드오프 6). |
 
 > **아래 항목은 향후 분산 아키텍처에서 함께 설계합니다** (Kafka + 분산락 + 분산 트랜잭션 + 서비스/DB 분해 도입 시):
 > retry 카운터·백오프·최대 횟수, dead-letter, 알림 임계, `HOLD_MANUAL` 핫루프 차단, ShedLock(다중 인스턴스 가드), `CANCELING` 전용 워커 분리. 현재 규모에서는 중간 상태 + 단일 주기 보정으로 정합성이 보장되므로 도입하지 않습니다.
 
 ### 반영됨
 
+- **회색지대 장기 체류 관측과 알림(#76)**: 수동 보류와 장기 체류를 `log.error`에만 의존하지 않고 `payment_gray_zone_oldest_age_seconds` 지표와 Prometheus rule로 발견합니다(위 [장기 체류 알림과 수동 확인 절차](#장기-체류-알림과-수동-확인-절차)). 인덱스는 실제 backlog와 실행 계획 근거가 생길 때 추가합니다.
 - **confirm/cancel 두 회색지대 통합**: 취소도 승인과 같은 회색지대(`CANCELING`)로 다루고, 한 스케줄러 주기에서 confirm 배치 → cancel 배치 → backlog gauge를 순차 처리합니다. `Payment.cancel()` 가드를 `CANCELING -> CANCELED`로 좁혀 `APPROVED` 직행을 금지했습니다(REVERT 없음).
 - **cancel 크래시 갭(CANCELING 중간 상태) 해소**: PG 취소 성공 직후 커밋 전 크래시로 결제가 `APPROVED`로 남던 갭을, `APPROVED -> CANCELING`을 PG 호출 전에 커밋하는 방식으로 메웠습니다. 이제 취소 미확정은 `CANCELING`에 남아 보정이 `CANCELED`로 수렴합니다.
 - **confirm 보정 환불을 트랜잭션 밖으로 분리**: 좌석 소실/데이터 불일치 환불 분기의 Toss cancel 호출을 보정 트랜잭션 밖으로 빼, **어떤 트랜잭션·행 락 안에서도 PG를 호출하지 않는** 구조로 통일했습니다(`PaymentRecoveryService.recover`가 apply 트랜잭션 전에 환불을 호출). 이전에는 환불이 보정 트랜잭션 안에서 실행됐습니다.
