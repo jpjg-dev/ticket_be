@@ -15,24 +15,11 @@ import java.util.List;
 @Repository
 public interface SeatRepository extends JpaRepository<Seat, Long> {
 
-    interface SeatSummary {
-        Long getId();
-
-        String getSeatNumber();
-
-        String getGrade();
-
-        Integer getPrice();
-
-        SeatStatus getStatus();
+    // DTO(record) projection. interface projection은 row마다 프록시를 만들고 getter마다 AOP·리플렉션을 거치므로 쓰지 않는다.
+    record SeatSummary(Long id, String seatNumber, String grade, Integer price, SeatStatus status) {
     }
 
-    interface SeatStatusCount {
-        Long getScheduleId();
-
-        SeatStatus getStatus();
-
-        long getCount();
+    record SeatStatusCount(Long scheduleId, SeatStatus status, long count) {
     }
 
     // PostgreSQL은 FOR UPDATE에 초 단위 대기시간을 표현하는 SQL 문법이 없다(NOWAIT/SKIP LOCKED만 지원).
@@ -52,11 +39,8 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     List<Seat> findAllByIdInOrderByIdAsc(@Param("seatIds") Collection<Long> seatIds);
 
     @Query("""
-            select s.id as id,
-                   s.seatNumber as seatNumber,
-                   s.grade as grade,
-                   s.price as price,
-                   s.status as status
+            select new com.jipi.ticket_ledger.seat.domain.SeatRepository$SeatSummary(
+                   s.id, s.seatNumber, s.grade, s.price, s.status)
             from Seat s
             where s.schedule.id = :scheduleId
               and s.status = com.jipi.ticket_ledger.seat.domain.SeatStatus.AVAILABLE
@@ -65,7 +49,8 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     List<SeatSummary> findAvailableSeatSummariesByScheduleId(@Param("scheduleId") Long scheduleId);
 
     @Query("""
-            select s.schedule.id as scheduleId, s.status as status, count(s) as count
+            select new com.jipi.ticket_ledger.seat.domain.SeatRepository$SeatStatusCount(
+                   s.schedule.id, s.status, count(s))
             from Seat s
             where s.schedule.id in :scheduleIds
             group by s.schedule.id, s.status

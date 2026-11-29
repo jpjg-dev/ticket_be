@@ -179,7 +179,7 @@ class EventQueryServiceTest {
     @DisplayName("getSeats: AVAILABLE과 HELD가 없고 BOOKED만 있으면 매진으로 보고 좌석 목록을 조회하지 않는다")
     void getSeatsReturnsSoldOutWithoutReadingSeatListWhenAllSeatsAreBooked() {
         when(seatRepository.countStatusesByScheduleIds(anyCollection())).thenReturn(List.of(
-                new StatusCount(10L, SeatStatus.BOOKED, 1000)
+                new SeatRepository.SeatStatusCount(10L, SeatStatus.BOOKED, 1000)
         ));
 
         var response = seatQueryService.getSeats(10L);
@@ -194,8 +194,8 @@ class EventQueryServiceTest {
     @DisplayName("getSeats: HELD 좌석이 남아 있으면 만료 복구 가능성이 있으므로 매진으로 보지 않고 좌석 목록을 조회한다")
     void getSeatsDoesNotTreatHeldOnlyScheduleAsSoldOut() {
         when(seatRepository.countStatusesByScheduleIds(anyCollection())).thenReturn(List.of(
-                new StatusCount(10L, SeatStatus.HELD, 2),
-                new StatusCount(10L, SeatStatus.BOOKED, 998)
+                new SeatRepository.SeatStatusCount(10L, SeatStatus.HELD, 2),
+                new SeatRepository.SeatStatusCount(10L, SeatStatus.BOOKED, 998)
         ));
         when(seatRepository.findAvailableSeatSummariesByScheduleId(10L)).thenReturn(List.of());
 
@@ -209,11 +209,11 @@ class EventQueryServiceTest {
     @DisplayName("getSeats: 좌석 응답은 AVAILABLE projection 필드만 매핑한다")
     void getSeatsMapsSeatSummaryProjection() {
         when(seatRepository.countStatusesByScheduleIds(anyCollection())).thenReturn(List.of(
-                new StatusCount(10L, SeatStatus.AVAILABLE, 2)
+                new SeatRepository.SeatStatusCount(10L, SeatStatus.AVAILABLE, 2)
         ));
         when(seatRepository.findAvailableSeatSummariesByScheduleId(10L)).thenReturn(List.of(
-                new SeatSummary(1L, "A-1", "R", 1000, SeatStatus.AVAILABLE),
-                new SeatSummary(2L, "A-2", "R", 1000, SeatStatus.AVAILABLE)
+                new SeatRepository.SeatSummary(1L, "A-1", "R", 1000, SeatStatus.AVAILABLE),
+                new SeatRepository.SeatSummary(2L, "A-2", "R", 1000, SeatStatus.AVAILABLE)
         ));
 
         var response = seatQueryService.getSeats(10L);
@@ -232,10 +232,10 @@ class EventQueryServiceTest {
     @DisplayName("getScheduleAvailability: 회차별 상태 집계로 매진 여부를 계산한다")
     void getScheduleAvailabilityGroupsStatusCountsBySchedule() {
         when(seatRepository.countStatusesByScheduleIds(anyCollection())).thenReturn(List.of(
-                new StatusCount(10L, SeatStatus.BOOKED, 1000),
-                new StatusCount(11L, SeatStatus.AVAILABLE, 3),
-                new StatusCount(11L, SeatStatus.HELD, 1),
-                new StatusCount(11L, SeatStatus.BOOKED, 996)
+                new SeatRepository.SeatStatusCount(10L, SeatStatus.BOOKED, 1000),
+                new SeatRepository.SeatStatusCount(11L, SeatStatus.AVAILABLE, 3),
+                new SeatRepository.SeatStatusCount(11L, SeatStatus.HELD, 1),
+                new SeatRepository.SeatStatusCount(11L, SeatStatus.BOOKED, 996)
         ));
 
         var responses = seatQueryService.getScheduleAvailability(List.of(10L, 11L));
@@ -361,62 +361,6 @@ class EventQueryServiceTest {
             }
 
             verify(eventRepository, times(1)).findAllByOrderByBookingOpenAtAsc();
-        }
-    }
-
-    private record StatusCount(
-            Long scheduleId,
-            SeatStatus status,
-            long count
-    ) implements SeatRepository.SeatStatusCount {
-
-        @Override
-        public Long getScheduleId() {
-            return scheduleId;
-        }
-
-        @Override
-        public SeatStatus getStatus() {
-            return status;
-        }
-
-        @Override
-        public long getCount() {
-            return count;
-        }
-    }
-
-    private record SeatSummary(
-            Long id,
-            String seatNumber,
-            String grade,
-            Integer price,
-            SeatStatus status
-    ) implements SeatRepository.SeatSummary {
-
-        @Override
-        public Long getId() {
-            return id;
-        }
-
-        @Override
-        public String getSeatNumber() {
-            return seatNumber;
-        }
-
-        @Override
-        public String getGrade() {
-            return grade;
-        }
-
-        @Override
-        public Integer getPrice() {
-            return price;
-        }
-
-        @Override
-        public SeatStatus getStatus() {
-            return status;
         }
     }
 }

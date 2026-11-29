@@ -46,8 +46,8 @@ public class SeatQueryService {
         List<SeatRepository.SeatSummary> summaries = seatRepository.findAvailableSeatSummariesByScheduleId(scheduleId);
         long afterRepositoryNanos = System.nanoTime();
         List<SeatResponse> seats = summaries.stream()
-                .map(summary -> new SeatResponse(summary.getId(), summary.getSeatNumber(), summary.getGrade(),
-                        summary.getPrice(), summary.getStatus().name()))
+                .map(summary -> new SeatResponse(summary.id(), summary.seatNumber(), summary.grade(),
+                        summary.price(), summary.status().name()))
                 .toList();
         long afterMappingNanos = System.nanoTime();
 
@@ -72,9 +72,9 @@ public class SeatQueryService {
                 .countStatusesByScheduleIds(distinctScheduleIds)
                 .stream()
                 .collect(Collectors.groupingBy(
-                        SeatRepository.SeatStatusCount::getScheduleId,
-                        Collectors.toMap(SeatRepository.SeatStatusCount::getStatus,
-                                SeatRepository.SeatStatusCount::getCount, Long::sum,
+                        SeatRepository.SeatStatusCount::scheduleId,
+                        Collectors.toMap(SeatRepository.SeatStatusCount::status,
+                                SeatRepository.SeatStatusCount::count, Long::sum,
                                 () -> new EnumMap<>(SeatStatus.class))
                 ));
 
