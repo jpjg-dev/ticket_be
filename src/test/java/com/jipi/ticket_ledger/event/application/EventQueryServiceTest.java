@@ -47,6 +47,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -160,8 +161,8 @@ class EventQueryServiceTest {
         assertEquals(10L, response.schedules().get(0).id());    }
 
     @Test
-    @DisplayName("getSeats: 해당 회차의 만료 예약을 정리한 뒤 좌석을 조회한다")
-    void getSeatsExpiresRequestedScheduleBeforeReadingSeats() {
+    @DisplayName("getSeats: 조회 경로에서는 만료 정리를 하지 않고(스케줄러 전담) 상태 집계 후 좌석을 조회한다")
+    void getSeatsDoesNotExpireReservationsInQueryPath() {
         when(seatRepository.countStatusesByScheduleIds(anyCollection())).thenReturn(List.of());
         when(seatRepository.findAvailableSeatSummariesByScheduleId(10L)).thenReturn(List.of());
 
@@ -170,8 +171,8 @@ class EventQueryServiceTest {
         assertFalse(response.soldOut());
         assertEquals(List.of(), response.seats());
 
-        var inOrder = inOrder(reservationExpirationService, seatRepository);
-        inOrder.verify(reservationExpirationService).expireByScheduleId(10L);
+        verifyNoInteractions(reservationExpirationService);
+        var inOrder = inOrder(seatRepository);
         inOrder.verify(seatRepository).countStatusesByScheduleIds(anyCollection());
         inOrder.verify(seatRepository).findAvailableSeatSummariesByScheduleId(10L);    }
 

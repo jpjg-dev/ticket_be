@@ -1,6 +1,5 @@
 package com.jipi.ticket_ledger.seat.application;
 
-import com.jipi.ticket_ledger.reservation.application.ReservationExpirationService;
 import com.jipi.ticket_ledger.seat.application.model.SeatAvailabilityResponse;
 import com.jipi.ticket_ledger.seat.application.model.SeatListResponse;
 import com.jipi.ticket_ledger.seat.application.model.SeatResponse;
@@ -25,12 +24,11 @@ import java.util.stream.Collectors;
 public class SeatQueryService {
 
     private final SeatRepository seatRepository;
-    private final ReservationExpirationService reservationExpirationService;
 
+    // 만료 예약 정리는 조회 경로에서 하지 않는다. 예약 만료 스케줄러(expireAll)가 전담하며,
+    // 만료 후 재판매까지 스케줄러 주기만큼의 지연을 허용한다.
     public SeatListResponse getSeats(Long scheduleId) {
         long startNanos = System.nanoTime();
-        reservationExpirationService.expireByScheduleId(scheduleId);
-        long afterExpirationNanos = System.nanoTime();
 
         SeatAvailabilityResponse availability = getScheduleAvailability(List.of(scheduleId)).stream()
                 .findFirst()
@@ -38,7 +36,7 @@ public class SeatQueryService {
         long afterAvailabilityNanos = System.nanoTime();
 
         if (availability.soldOut()) {
-            logProfile(scheduleId, startNanos, afterExpirationNanos, afterAvailabilityNanos,
+            logProfile(scheduleId, startNanos, afterAvailabilityNanos,
                     afterAvailabilityNanos, afterAvailabilityNanos, 0, true);
             return new SeatListResponse(scheduleId, true, List.of());
         }
@@ -51,7 +49,7 @@ public class SeatQueryService {
                 .toList();
         long afterMappingNanos = System.nanoTime();
 
-        logProfile(scheduleId, startNanos, afterExpirationNanos, afterAvailabilityNanos,
+        logProfile(scheduleId, startNanos, afterAvailabilityNanos,
                 afterRepositoryNanos, afterMappingNanos, seats.size(), false);
         return new SeatListResponse(scheduleId, false, seats);
     }
@@ -95,12 +93,11 @@ public class SeatQueryService {
         return counts == null ? 0 : counts.getOrDefault(status, 0L);
     }
 
-    private void logProfile(Long scheduleId, long start, long afterExpiration, long afterAvailability,
+    private void logProfile(Long scheduleId, long start, long afterAvailability,
                             long afterRepository, long afterMapping, int seatCount, boolean soldOut) {
-        log.debug("event=SEAT_LOOKUP_PROFILE scheduleId={} expirationMs={} availabilityMs={} repositoryMs={} mappingMs={} serviceTotalMs={} seatCount={} soldOut={}",
+        log.debug("event=SEAT_LOOKUP_PROFILE scheduleId={} availabilityMs={} repositoryMs={} mappingMs={} serviceTotalMs={} seatCount={} soldOut={}",
                 scheduleId,
-                elapsedMillis(start, afterExpiration),
-                elapsedMillis(afterExpiration, afterAvailability),
+                elapsedMillis(start, afterAvailability),
                 elapsedMillis(afterAvailability, afterRepository),
                 elapsedMillis(afterRepository, afterMapping),
                 elapsedMillis(start, afterMapping),

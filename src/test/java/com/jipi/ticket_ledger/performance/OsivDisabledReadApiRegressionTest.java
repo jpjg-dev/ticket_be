@@ -159,22 +159,21 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("좌석 GET은 실제 만료 PENDING 선점을 해제하고 확정 결제 좌석은 보존한다")
-    void seatsGet_expiresPendingHoldAndPreservesConfirmedBooking() throws Exception {
+    @DisplayName("좌석 GET은 OSIV 없이 직렬화되고, 만료 정리는 하지 않는다(스케줄러 전담)")
+    void seatsGet_serializesWithoutTouchingExpiredHold() throws Exception {
         assertOsivDisabled();
 
-        performWithSqlLimit(get("/api/v1/event/schedules/{scheduleId}/seats", fixture.scheduleId()), 12)
+        // 인증 사용자 조회 + 상태 집계 + 가용 좌석 목록
+        performWithSqlLimit(get("/api/v1/event/schedules/{scheduleId}/seats", fixture.scheduleId()), 3)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scheduleId").value(fixture.scheduleId()))
                 .andExpect(jsonPath("$.soldOut").value(false))
-                .andExpect(jsonPath("$.seats.length()").value(1))
-                .andExpect(jsonPath("$.seats[0].seatNumber").value("EXPIRED-1"))
-                .andExpect(jsonPath("$.seats[0].status").value("AVAILABLE"));
+                .andExpect(jsonPath("$.seats.length()").value(0));
 
-        assertEquals("EXPIRED", statusOf("reservation_groups", fixture.expiredGroupId()));
-        assertEquals("EXPIRED", statusOf("reservations", fixture.expiredReservationId()));
-        assertEquals("AVAILABLE", statusOf("seats", fixture.expiredSeatId()));
-        assertEquals("FAILED", statusOf("payments", fixture.expiredPaymentId()));
+        // 만료된 선점은 조회로 바뀌지 않는다.
+        assertEquals("PENDING", statusOf("reservation_groups", fixture.expiredGroupId()));
+        assertEquals("HELD", statusOf("seats", fixture.expiredSeatId()));
+        assertEquals("READY", statusOf("payments", fixture.expiredPaymentId()));
         assertEquals("CONFIRMED", statusOf("reservation_groups", fixture.confirmedGroupId()));
         assertEquals("BOOKED", statusOf("seats", fixture.paidSeatId()));
         assertEquals("APPROVED", statusOf("payments", fixture.approvedPaymentId()));

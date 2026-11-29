@@ -33,8 +33,8 @@ public class ReservationExpirationService {
         );
     }
 
-    // 수동 만료는 좌석 조회(/seats)마다 호출되는 고빈도 경로다. 만료되는 족족 비워져 후보가 얕게 유지되므로
-    // 상한을 두지 않고 그 회차를 즉시 최신 상태로 만든다. (전역 백스톱은 사람이 안 볼 때를 위한 스케줄러가 담당)
+    // 회차 단위 즉시 만료. 좌석 조회 경로에서는 더 이상 호출하지 않는다(만료 정리는 expireAll 스케줄러 전담).
+    // 현재는 만료-승인 경합을 재현하는 통합 테스트만 사용한다.
     public int expireByScheduleId(Long scheduleId) {
         return expireGroups(
                 reservationGroupRepository.findExpiredPendingIdsByScheduleId(scheduleId, clock.instant()),
