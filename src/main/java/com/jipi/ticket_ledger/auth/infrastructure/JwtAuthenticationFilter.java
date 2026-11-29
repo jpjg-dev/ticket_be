@@ -23,6 +23,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 @Component
 @RequiredArgsConstructor
@@ -46,15 +47,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        // 토큰 유효성 또는 Access Token 여부가 아니면 인증 정보를 제거하고 다음으로 진행한다.
-        if (!jwtTokenProvider.isValidToken(accessToken) || !jwtTokenProvider.isAccessToken(accessToken)) {
+        // 토큰을 한 번만 파싱해 유효성·Access Token 여부를 확인하고 사용자 식별자를 얻는다.
+        // 유효하지 않으면 인증 정보를 제거하고 다음으로 진행한다.
+        Optional<Long> resolvedUserId = jwtTokenProvider.resolveAccessTokenUserId(accessToken);
+        if (resolvedUserId.isEmpty()) {
             SecurityContextHolder.clearContext();
             filterChain.doFilter(request, response);
             return;
         }
 
-        // 토큰에서 사용자 식별자를 추출한다.
-        Long userId = jwtTokenProvider.getUserId(accessToken);
+        Long userId = resolvedUserId.get();
         // 식별자로 사용자 정보를 조회한다.
         User user;
         try (JdbcBorrowerRoleContext.Scope ignored = roleContext.openPhase(

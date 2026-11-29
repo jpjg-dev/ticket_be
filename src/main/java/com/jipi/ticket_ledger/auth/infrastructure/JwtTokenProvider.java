@@ -4,6 +4,7 @@ import com.jipi.ticket_ledger.auth.application.port.out.TokenProvider;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,6 +14,7 @@ import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.Optional;
 
 @Component
 public class JwtTokenProvider implements TokenProvider {
@@ -21,6 +23,8 @@ public class JwtTokenProvider implements TokenProvider {
     private static final String REFRESH_TOKEN_TYPE = "REFRESH";
 
     private final SecretKey secretKey;
+    // JwtParser는 불변·thread-safe라 한 번만 만들어 재사용한다.
+    private final JwtParser jwtParser;
     private final long accessTokenExpiration;
     private final long refreshTokenExpiration;
 
@@ -31,6 +35,7 @@ public class JwtTokenProvider implements TokenProvider {
             @Value("${jwt.refresh-token-expiration}") long refreshTokenExpiration
     ) {
         this.secretKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        this.jwtParser = Jwts.parser().verifyWith(secretKey).build();
         this.accessTokenExpiration = accessTokenExpiration;
         this.refreshTokenExpiration = refreshTokenExpiration;
     }
@@ -107,12 +112,23 @@ public class JwtTokenProvider implements TokenProvider {
         }
     }
 
+    // 요청 인증용: 서명·만료 검증, ACCESS 타입 확인, 사용자 ID 추출을 파싱 1회로 처리한다.
+    // 검증 기준은 isValidToken + isAccessToken + getUserId 조합과 같다.
+    public Optional<Long> resolveAccessTokenUserId(String token) {
+        try {
+            Claims claims = getClaims(token);
+            if (!ACCESS_TOKEN_TYPE.equals(claims.get(TOKEN_TYPE_CLAIM, String.class))) {
+                return Optional.empty();
+            }
+            return Optional.of(Long.valueOf(claims.getSubject()));
+        } catch (JwtException | IllegalArgumentException e) {
+            // NumberFormatException(잘못된 subject)도 IllegalArgumentException 이라 미인증으로 처리된다.
+            return Optional.empty();
+        }
+    }
+
     // 토큰을 파싱해 Claims(payload)를 반환
     private Claims getClaims(String token) {
-        return Jwts.parser()
-                .verifyWith(secretKey)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        return jwtParser.parseSignedClaims(token).getPayload();
     }
 }

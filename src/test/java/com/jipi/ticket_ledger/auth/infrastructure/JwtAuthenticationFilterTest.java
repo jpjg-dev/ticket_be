@@ -76,7 +76,7 @@ class JwtAuthenticationFilterTest {
         MockFilterChain filterChain = new MockFilterChain();
 
         SecurityContextHolder.getContext().setAuthentication(mock(Authentication.class));
-        when(jwtTokenProvider.isValidToken("invalid-token")).thenReturn(false);
+        when(jwtTokenProvider.resolveAccessTokenUserId("invalid-token")).thenReturn(Optional.empty());
 
         jwtAuthenticationFilter.doFilter(request, response, filterChain);
 
@@ -93,9 +93,7 @@ class JwtAuthenticationFilterTest {
         MockFilterChain filterChain = new MockFilterChain();
 
         User user = mock(User.class);
-        when(jwtTokenProvider.isValidToken("valid-token")).thenReturn(true);
-        when(jwtTokenProvider.isAccessToken("valid-token")).thenReturn(true);
-        when(jwtTokenProvider.getUserId("valid-token")).thenReturn(1L);
+        when(jwtTokenProvider.resolveAccessTokenUserId("valid-token")).thenReturn(Optional.of(1L));
         when(borrowerRoleContext.openPhase(anyString())).thenReturn(borrowerRoleScope);
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
         when(user.getStatus()).thenReturn(UserStatus.ACTIVE);
