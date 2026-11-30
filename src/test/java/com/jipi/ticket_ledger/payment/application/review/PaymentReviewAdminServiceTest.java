@@ -161,15 +161,12 @@ class PaymentReviewAdminServiceTest {
     }
 
     @Test
-    @DisplayName("findReviews: REVIEW 두 상태를 최대 100건 조회하고 진입 시각·VAT 포함 금액으로 매핑한다")
+    @DisplayName("findReviews: REVIEW 결제를 최대 100건 조회하고 진입 시각·VAT 포함 금액으로 매핑한다(정렬은 쿼리 순서 유지)")
     void findReviewsMapsItems() {
         Fixture confirmReview = confirmReviewFixture();
         Fixture cancelReview = cancelReviewFixture();
-        // 취소 확인을 먼저 돌려줘도 진입 시각(confirm=NOW-300 < cancel=NOW-120) 순으로 합쳐진다.
-        when(paymentRepository.findByStatusOrderByCancelingAtAscIdAsc(PaymentStatus.CANCEL_REVIEW, PageRequest.of(0, 100)))
-                .thenReturn(List.of(cancelReview.payment()));
-        when(paymentRepository.findByStatusOrderByConfirmingAtAscIdAsc(PaymentStatus.CONFIRM_REVIEW, PageRequest.of(0, 100)))
-                .thenReturn(List.of(confirmReview.payment()));
+        when(paymentRepository.findReviewsOrderByGrayZoneEnteredAt(PageRequest.of(0, 100)))
+                .thenReturn(List.of(confirmReview.payment(), cancelReview.payment()));
 
         List<PaymentReviewItem> items = service.findReviews();
 

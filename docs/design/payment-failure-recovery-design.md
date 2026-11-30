@@ -237,10 +237,10 @@ ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_status_check;
 ALTER TABLE payments ADD CONSTRAINT payments_status_check
   CHECK (status IN ('READY','CONFIRMING','APPROVED','FAILED','CANCELED','CANCELING'));
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS confirming_at timestamp NULL;  -- V3
-ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- V10
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- V10 (V20 에서 timestamptz 로 변경)
 ```
 
-`confirming_at`/`canceling_at`은 각각 회색지대 진입 시각으로 grace 판정에 씁니다. `confirming_at`은 V4에서 `timestamptz`로 바뀌었고 `canceling_at`은 `timestamp`로 남아 있어, 두 컬럼을 한 SQL 식(CASE 등)에서 섞어 비교·정렬하지 않습니다. 수동 확인 목록은 상태별로 따로 정렬해 읽은 뒤 `Instant`로 합칩니다.
+`confirming_at`/`canceling_at`은 각각 회색지대 진입 시각으로 grace 판정에 씁니다. `confirming_at`은 V4에서, `canceling_at`은 `V20__convert_payment_canceling_at_to_timestamptz.sql`에서 `timestamptz`로 바꿨습니다(기존 값은 UTC 벽시계로 저장돼 있어 `AT TIME ZONE 'UTC'`로 해석). V20 이전에는 `canceling_at`만 `timestamp`라, 두 컬럼을 한 SQL 식(CASE 정렬)에서 섞으면 DB 세션 타임존만큼(Asia/Seoul이면 9시간) 어긋났습니다. 이제 수동 확인 목록은 한 쿼리에서 `CASE` 진입 시각 순으로 정렬하며, 세션 타임존을 Asia/Seoul로 둔 통합 테스트(`PaymentReviewAdminIntegrationTest`)가 이 회귀를 막습니다. `payments`에는 시간대 없는 시각 컬럼이 남아 있지 않습니다(`PaymentManualReviewMigrationIntegrationTest`).
 
 `V19__add_payment_manual_review.sql`은 상태 CHECK에 `CONFIRM_REVIEW`/`CANCEL_REVIEW`를 추가하고, `review_reason VARCHAR(30)`과 사유 CHECK, REVIEW 상태면 `review_reason NOT NULL`을 강제하는 CHECK(`payments_review_status_reason_check`), 감사 테이블 `payment_manual_resolution_audit`과 `(payment_id, resolved_at)` 인덱스를 만들며, `payment_event_audit.source` CHECK에 `MANUAL`을 추가합니다.
 
