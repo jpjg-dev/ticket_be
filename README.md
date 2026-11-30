@@ -531,6 +531,12 @@ POST /api/v1/admin/payments/{paymentId}/resolve
 .\scripts\Test-EnvKeyset.ps1 -EnvFile .env.dev
 ```
 
+### DB 마이그레이션 (Flyway)
+
+스키마는 `src/main/resources/db/migration`의 `V1__init_schema.sql`(기준 스키마), `V2__seed_reference_data.sql`(기준 데이터), `R__demo_schedule_times.sql`(데모 시각)로 구성됩니다. 2026-11-30에 이전 이력(V1~V21)을 통합했으며, 새 마이그레이션은 `V3__...`부터 추가합니다([통합 배경](docs/design/flyway-history-squash.md)).
+
+> **배포 전제**: 통합 전 이력으로 만든 DB는 Flyway validate에서 기동에 실패합니다. 클라우드를 다시 연결하면 **첫 dev → main 병합(배포) 전에 운영 DB를 빈 상태로 새로 만들어야** 합니다. 로컬·성능 측정용 Docker 볼륨도 통합 전 이력이면 지우고 다시 만듭니다.
+
 ### 로컬 테스트
 
 ```powershell

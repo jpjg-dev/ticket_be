@@ -1,6 +1,7 @@
 package com.jipi.ticket_ledger.support;
 
 import com.jipi.ticket_ledger.global.config.DataInitializer;
+import org.flywaydb.core.api.MigrationVersion;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.io.Resource;
@@ -73,17 +74,22 @@ public class TestDatabaseResetListener extends AbstractTestExecutionListener {
         try {
             Resource[] resources = new PathMatchingResourcePatternResolver()
                     .getResources("classpath:db/migration/V*__seed_*.sql");
+            if (resources.length == 0) {
+                // 조용히 건너뛰면 기준 데이터 없는 DB 에서 테스트가 돌아 엉뚱한 곳에서 실패한다.
+                throw new IllegalStateException("기준 데이터 마이그레이션(db/migration/V*__seed_*.sql)을 찾지 못했다");
+            }
             return Arrays.stream(resources)
-                    .sorted(Comparator.comparingInt(TestDatabaseResetListener::version))
+                    .sorted(Comparator.comparing(TestDatabaseResetListener::version))
                     .toList();
         } catch (IOException e) {
             throw new IllegalStateException("기준 데이터 마이그레이션을 읽지 못했다", e);
         }
     }
 
-    private static int version(Resource resource) {
+    // Flyway 와 같은 규칙으로 버전 정렬(V2 < V10, V2.1 등 점 버전 포함).
+    private static MigrationVersion version(Resource resource) {
         String name = resource.getFilename();
-        return Integer.parseInt(name.substring(1, name.indexOf("__")));
+        return MigrationVersion.fromVersion(name.substring(1, name.indexOf("__")));
     }
 
     private void flushRedisIfRunning(Class<?> testClass) throws Exception {
