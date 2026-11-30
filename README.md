@@ -92,7 +92,7 @@ TicketLedger 백엔드는 **인기 공연 오픈 시점의 예약·결제 정합
 - `ramping-arrival-rate`는 응답 완료와 독립적으로 iteration을 시작하는 open-model 실행 방식입니다.
 - 인기 공연 시나리오에서는 정상 경합 거부와 매진 거부가 장애가 아니므로, 예상 밖 오류와 분리해서 봤습니다.
 - 결제 완료 RPS는 좌석 수 `1,000`개에 의해 상한이 생기므로 전체 여정 RPS와 분리해서 해석했습니다.
-- 좌석 상태는 캐시하지 않았고, SoldOut 정책은 매진 확정 뒤 반복 좌석 조회를 줄이는 보조 최적화로만 사용했습니다.
+- 좌석 상태는 캐시하지 않았고, SoldOut 정책은 매진 확정 뒤 반복 좌석 조회를 줄이는 보조 최적화로만 사용했습니다. (이후 정적 좌석 레이아웃만 캐시하고 잔여석은 id 목록으로 실시간 조회하도록 응답을 나눴습니다. 아래 성능 수치는 분리 전 응답 기준이며 분리 후는 아직 재측정하지 않았습니다.)
 
 ## 핵심 문제
 
@@ -379,12 +379,32 @@ GET /api/v1/users/me
 GET /api/v1/event
 GET /api/v1/event/{eventId}
 GET /api/v1/event/schedules/availability?scheduleIds=...
+GET /api/v1/event/schedules/{scheduleId}/seat-layout
 GET /api/v1/event/schedules/{scheduleId}/seats
 ```
 
 `/event`, `/event/{eventId}`는 이미 시작한 회차를 제외하고 예매 가능한 미래 회차만 응답합니다. 미래 회차가 없는 공연은 목록 응답에서 제외됩니다.
 
-`/seats`는 만료 처리를 하지 않습니다(예약 만료 스케줄러 전담, 재판매까지 스케줄러 주기만큼 지연). 가용 상태 기준으로 매진이면 `{ scheduleId, soldOut: true, seats: [] }`를 반환합니다.
+좌석 응답은 **정적 레이아웃**과 **실시간 잔여석**으로 나눴습니다([좌석 응답 분리](docs/design/seat-layout-availability-split.md)).
+
+| API | 내용 | 캐시 |
+| --- | --- | --- |
+| `GET /schedules/{scheduleId}/seat-layout` | 회차의 전체 좌석 구성(좌석번호·등급·가격). 판매 상태 없음. id 오름차순 | Redis Cache-Aside(`cache.seat.layout.ttl`), 레이아웃 변경 시 evict |
+| `GET /schedules/{scheduleId}/seats` | 예매 가능한 좌석 id, 매진 여부, 현재 레이아웃 버전 | 캐시 안 함 |
+
+```json
+// GET /api/v1/event/schedules/1/seat-layout
+{ "scheduleId": 1, "layoutVersion": 1,
+  "seats": [ { "id": 101, "seatNumber": "A-1", "grade": "VIP", "price": 1000 } ] }
+
+// GET /api/v1/event/schedules/1/seats
+{ "scheduleId": 1, "soldOut": false, "layoutVersion": 1, "availableSeatIds": [101, 102, 104] }
+```
+
+- 클라이언트는 레이아웃을 한 번 받아 두고, 잔여석 응답의 `layoutVersion`이 다를 때만 레이아웃을 다시 받습니다.
+- `/seats`는 만료 처리를 하지 않습니다(예약 만료 스케줄러 전담, 재판매까지 스케줄러 주기만큼 지연). 매진이면 `{ "soldOut": true, "availableSeatIds": [] }`입니다(`AVAILABLE=0`, `HELD=0`, `BOOKED>0`).
+- 없는 회차는 두 API 모두 `404`입니다.
+- 화면의 잔여석은 참고값입니다. 최종 중복 예매 방지는 예약 시점의 Redis 좌석 락 + `Seat.version` 낙관적 락이 맡습니다.
 
 ### 예약/결제
 
@@ -469,7 +489,7 @@ POST /api/v1/admin/payments/{paymentId}/resolve
 │   └── infrastructure   # Redis 캐시 어댑터, 직렬화, 동적 TTL
 ├── seat                 # 좌석 상태
 │   ├── application      # SeatQueryService
-│   │   └── model        # SeatResponse, SeatListResponse, SeatAvailabilityResponse
+│   │   └── model        # SeatLayoutResponse, ScheduleSeatAvailabilityResponse, SeatAvailabilityResponse
 │   └── domain           # Seat, SeatStatus, SeatRepository
 ├── featureflag          # 운영 기능 전환 제어
 │   ├── presentation     # 관리자 Feature Flag API

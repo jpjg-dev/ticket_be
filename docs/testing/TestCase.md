@@ -61,6 +61,9 @@
 - [x] 만료 정리는 스케줄러 전체 만료 처리(`expireAll`)가 담당하고, 가장 오래 만료된 group부터 처리합니다.
 - [x] `CONFIRMING` 결제 group은 만료 후보에서 제외되어, 가장 오래된 후보가 `CONFIRMING`이어도 다음 `READY` group이 같은 주기에 만료됩니다.
 - [x] 좌석 조회는 만료 group을 정리하지 않습니다(PENDING/HELD/READY 유지).
+- [x] 좌석 레이아웃(`/seat-layout`)은 캐시되어 두 번째 조회가 DB를 읽지 않고, 판매 상태를 담지 않습니다(`SeatLayoutAvailabilityIntegrationTest`).
+- [x] 잔여석(`/seats`)은 선점(HELD)을 다음 조회에 바로 반영하고, 레이아웃 버전 증가는 레이아웃 캐시를 비워 새 버전으로 다시 읽습니다.
+- [x] 전부 BOOKED면 `soldOut=true`, `availableSeatIds=[]`이고, 없는 회차는 두 API 모두 404입니다.
 - [x] 전역 만료 배치의 각 group은 독립 트랜잭션으로 처리됩니다.
 
 검증 포인트:

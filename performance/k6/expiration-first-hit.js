@@ -47,11 +47,12 @@ export default function () {
   expirationFirstHitDuration.add(response.timings.duration);
   expirationFirstHitFailed.add(response.status !== 200);
 
-  const seatList = response.status === 200 ? response.json() : { seats: [] };
-  const seats = Array.isArray(seatList) ? seatList : Array.isArray(seatList.seats) ? seatList.seats : [];
+  // 잔여석 API 는 예매 가능 좌석 id 목록(availableSeatIds)만 준다.
+  const seatList = response.status === 200 ? response.json() : { availableSeatIds: [] };
+  const availableSeatIds = Array.isArray(seatList.availableSeatIds) ? seatList.availableSeatIds : [];
   check(response, {
     "expiration first hit returns 200": (result) => result.status === 200,
     "expired held seats are available after lookup": () => expectedReleasedSeatIds.every((seatId) =>
-      seats.some((seat) => seat.id === seatId && seat.status === "AVAILABLE")),
+      availableSeatIds.includes(seatId)),
   });
 }

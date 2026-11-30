@@ -161,10 +161,9 @@ export function completeQueuedPaymentJourney() {
       return;
     }
 
-    const seats = Array.isArray(seatPayload) ? seatPayload : seatPayload?.seats;
-    const availableSeats = Array.isArray(seats)
-      ? seats.filter((seat) => seat.status === "AVAILABLE" && seat.id >= minSeatId && seat.id <= maxSeatId)
-      : [];
+    // 잔여석 API 는 예매 가능 좌석 id 만 준다(availableSeatIds). 이후 코드가 seat.id 를 쓰므로 { id } 로 감싼다.
+    const seats = (Array.isArray(seatPayload?.availableSeatIds) ? seatPayload.availableSeatIds : []).map((id) => ({ id }));
+    const availableSeats = seats.filter((seat) => seat.id >= minSeatId && seat.id <= maxSeatId);
     if (availableSeats.length === 0) {
       contentionRejected.add(1, tags("NO_AVAILABLE_POPULAR_SEAT"));
       return;

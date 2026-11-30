@@ -51,7 +51,7 @@
 
 | 구분 | 대상 | 목적 | 남긴 근거 |
 | --- | --- | --- | --- |
-| 좌석 조회 | `GET /event/schedules/{scheduleId}/seats` | 좌석 응답 지연 확인(만료 정리는 스케줄러 전담) | 일반 조회 p95, 응답 좌석 수, 만료 후 재판매 지연 |
+| 좌석 조회 | `GET /event/schedules/{scheduleId}/seats` (실시간 잔여석 id), `GET /event/schedules/{scheduleId}/seat-layout` (캐시 레이아웃) | 좌석 응답 지연 확인(만료 정리는 스케줄러 전담) | 일반 조회 p95, 잔여석 수, 만료 후 재판매 지연 |
 | 마이페이지 | `GET /users/{userId}` | 예매 이력 증가 시 N+1 확인 | group 수별 p95, 처리량, 개선 전후 비교 |
 | 좌석 선점 | `POST /reservations` | 동일/겹치는 좌석 동시 요청 방어 | 성공 group 수, 부분 성공 없음, 중복 active 좌석 없음 |
 | 결제 승인/취소 | `POST /payments/confirm`, `POST /payments/{id}/cancel` | 중복 요청에서 멱등키와 상태 재확인으로 최종 상태 수렴 | 최종 상태 일관성, 취소 PG Mock 호출 1회 |

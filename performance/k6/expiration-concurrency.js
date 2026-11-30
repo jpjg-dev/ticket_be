@@ -50,10 +50,11 @@ export default function () {
   expirationConcurrentDuration.add(response.timings.duration);
   expirationConcurrentFailed.add(response.status !== 200);
 
-  const seatList = response.status === 200 ? response.json() : { seats: [] };
-  const seats = Array.isArray(seatList) ? seatList : Array.isArray(seatList.seats) ? seatList.seats : [];
+  // 잔여석 API 는 예매 가능 좌석 id 목록(availableSeatIds)만 준다.
+  const seatList = response.status === 200 ? response.json() : { availableSeatIds: [] };
+  const availableSeatIds = Array.isArray(seatList.availableSeatIds) ? seatList.availableSeatIds : [];
   const seatsReleased = expectedReleasedSeatIds.every((seatId) =>
-    seats.some((seat) => seat.id === seatId && seat.status === "AVAILABLE"));
+    availableSeatIds.includes(seatId));
 
   if (!seatsReleased) {
     expirationConcurrentUnexpectedSeatState.add(1);
