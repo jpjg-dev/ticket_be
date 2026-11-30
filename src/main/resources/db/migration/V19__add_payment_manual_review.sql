@@ -16,6 +16,11 @@ ALTER TABLE payments
         CHECK (review_reason IN ('ORDER_ID_MISMATCH', 'UNKNOWN_PG_STATUS',
                                  'PG_RESPONSE_MISMATCH', 'REFUND_NOT_CONFIRMED'));
 
+-- 수동 확인 상태에는 반드시 격리 사유가 있어야 한다(도메인 holdFor*Review 불변식을 DB 에서도 강제).
+ALTER TABLE payments
+    ADD CONSTRAINT payments_review_status_reason_check
+        CHECK (status NOT IN ('CONFIRM_REVIEW', 'CANCEL_REVIEW') OR review_reason IS NOT NULL);
+
 -- 관리자 종결(resolve) 감사 기록. 상태 전이와 같은 트랜잭션에서 append-only 로 남긴다.
 CREATE TABLE payment_manual_resolution_audit
 (
