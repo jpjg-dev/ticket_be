@@ -73,6 +73,20 @@ class PaymentAuditInboxIntegrationTest extends PostgresTestContainerSupport {
         ));
     }
 
+    @Test
+    void manualSourceCanceledEventIsRecorded() {
+        UUID eventId = UUID.randomUUID();
+        String payload = """
+                {"eventId":"%s","eventType":"PaymentCanceled","eventVersion":1,"paymentId":1,"orderId":"order-1","reservationGroupId":2,"userId":3,"totalAmount":11000,"currency":"KRW","occurredAt":"2026-08-25T00:00:00Z","source":"MANUAL"}
+                """.formatted(eventId);
+
+        PaymentAuditConsumeResult result = transactionService.consume("1", payload, metadata(0));
+
+        assertEquals(PaymentAuditConsumeResult.Outcome.PROCESSED, result.outcome());
+        assertEquals("MANUAL", jdbcTemplate.queryForObject(
+                "SELECT source FROM payment_event_audit WHERE event_id = ?", String.class, eventId));
+    }
+
     private PaymentAuditRecordMetadata metadata(long offset) {
         return new PaymentAuditRecordMetadata(
                 "ticketledger-payment-events",

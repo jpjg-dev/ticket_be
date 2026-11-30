@@ -8,6 +8,7 @@ import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEvent;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentEventOutbox;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
@@ -205,12 +206,13 @@ class PaymentCancelTransactionServiceTest {
         when(reservationRepository.findByReservationGroupIdWithSeat(reservation.getReservationGroup().getId()))
                 .thenReturn(List.of(reservation));
 
-        transactionService.applyDecision(
+        boolean applied = transactionService.applyDecision(
                 PAYMENT_ID,
                 CancelDecision.finalizeCancel(),
                 PaymentEventSource.NORMAL
         );
 
+        assertTrue(applied);
         assertEquals(PaymentStatus.CANCELED, payment.getStatus());
         assertEquals(NOW, payment.getCanceledAt());
         assertEquals(ReservationGroupStatus.CANCELED, reservation.getReservationGroup().getStatus());
@@ -228,18 +230,19 @@ class PaymentCancelTransactionServiceTest {
 
         when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
 
-        transactionService.applyDecision(
+        boolean applied = transactionService.applyDecision(
                 PAYMENT_ID,
                 CancelDecision.finalizeCancel(),
                 PaymentEventSource.NORMAL
         );
 
+        assertFalse(applied);
         assertEquals(PaymentStatus.APPROVED, payment.getStatus());
         verify(paymentEventOutbox, never()).append(any());
     }
 
     @Test
-    @DisplayName("applyDecision: HOLD_MANUAL 이면 무쓰기(상태 유지)")
+    @DisplayName("applyDecision: HOLD_MANUAL(방어 분기, 정상 흐름에선 도달 불가)이면 무쓰기 false")
     void applyDecisionHoldManualNoWrite() {
         Reservation reservation = approvedReservation();
         Payment payment = approvedPayment(reservation);
@@ -247,15 +250,54 @@ class PaymentCancelTransactionServiceTest {
 
         when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
 
-        transactionService.applyDecision(
+        boolean applied = transactionService.applyDecision(
                 PAYMENT_ID,
-                CancelDecision.holdManual(),
+                CancelDecision.holdManual(PaymentReviewReason.PG_RESPONSE_MISMATCH),
                 PaymentEventSource.NORMAL
         );
 
+        assertFalse(applied);
         assertEquals(PaymentStatus.CANCELING, payment.getStatus());
         assertEquals(ReservationGroupStatus.CONFIRMED, reservation.getReservationGroup().getStatus());
         assertEquals(SeatStatus.BOOKED, reservation.getSeat().getStatus());
+    }
+
+    @Test
+    @DisplayName("holdForReview: 락 후 CANCELING 이면 CANCEL_REVIEW 로 전이하고 예약·좌석·Outbox 는 그대로 둔다")
+    void holdForReviewMovesCancelingToReview() {
+        Reservation reservation = approvedReservation();
+        Payment payment = approvedPayment(reservation);
+        payment.startCanceling(NOW);
+        when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
+
+        boolean held = transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.PG_RESPONSE_MISMATCH);
+
+        assertTrue(held);
+        assertEquals(PaymentStatus.CANCEL_REVIEW, payment.getStatus());
+        assertEquals(PaymentReviewReason.PG_RESPONSE_MISMATCH, payment.getReviewReason());
+        assertEquals(ReservationGroupStatus.CONFIRMED, reservation.getReservationGroup().getStatus());
+        assertEquals(ReservationStatus.CONFIRMED, reservation.getStatus());
+        assertEquals(SeatStatus.BOOKED, reservation.getSeat().getStatus());
+        verify(paymentEventOutbox, never()).append(any());
+    }
+
+    @Test
+    @DisplayName("holdForReview: 락 후 CANCELING 이 아니면 무쓰기 false")
+    void holdForReviewNoopWhenNotCanceling() {
+        Reservation reservation = approvedReservation();
+        Payment payment = approvedPayment(reservation); // APPROVED
+        when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
+
+        assertFalse(transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.PG_RESPONSE_MISMATCH));
+        assertEquals(PaymentStatus.APPROVED, payment.getStatus());
+    }
+
+    @Test
+    @DisplayName("holdForReview: 결제가 없으면 false")
+    void holdForReviewNoopWhenMissing() {
+        when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.empty());
+
+        assertFalse(transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.UNKNOWN_PG_STATUS));
     }
 
     private Reservation approvedReservation() {

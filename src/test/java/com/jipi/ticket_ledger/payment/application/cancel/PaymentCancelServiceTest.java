@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayException;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -61,9 +62,12 @@ class PaymentCancelServiceTest {
         when(paymentCancelTransactionService.markCanceling(PAYMENT_ID, OWNER_ID)).thenReturn(markedSnapshot());
         when(paymentGateway.cancel("pay-key-1", "사용자 요청", "KRW", "cancel:1"))
                 .thenReturn(new TossCancelResponse("pay-key-1", "CANCELED", 11000, "KRW"));
+        when(paymentCancelTransactionService.applyDecision(eq(PAYMENT_ID), any(CancelDecision.class), eq(PaymentEventSource.NORMAL)))
+                .thenReturn(true);
 
-        paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
+        PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
 
+        assertEquals(PaymentStatus.CANCELED, result);
         verify(paymentGateway).cancel("pay-key-1", "사용자 요청", "KRW", "cancel:1");
         verify(paymentCancelTransactionService).applyDecision(
                 eq(PAYMENT_ID),
@@ -73,16 +77,52 @@ class PaymentCancelServiceTest {
     }
 
     @Test
-    @DisplayName("cancel: PG 부분 취소 잔액이 남으면 CANCELING을 유지하고 내부 취소를 적용하지 않는다")
-    void cancelPartialCanceledWithBalanceKeepsCanceling() {
+    @DisplayName("cancel: PG 부분 취소 잔액이 남으면 CANCEL_REVIEW 로 격리하고 내부 취소를 적용하지 않는다")
+    void cancelPartialCanceledWithBalanceMovesToCancelReview() {
         when(paymentCancelTransactionService.markCanceling(PAYMENT_ID, OWNER_ID)).thenReturn(markedSnapshot());
         when(paymentGateway.cancel("pay-key-1", "사용자 요청", "KRW", "cancel:1"))
                 .thenReturn(new TossCancelResponse("pay-key-1", "PARTIAL_CANCELED", 11000, 5000, "KRW"));
+        when(paymentCancelTransactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.REFUND_NOT_CONFIRMED))
+                .thenReturn(true);
 
         PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
 
-        assertEquals(PaymentStatus.CANCELING, result);
+        assertEquals(PaymentStatus.CANCEL_REVIEW, result);
         verify(paymentCancelTransactionService, never()).applyDecision(any(), any(), any());
+        // 동기 경로는 메트릭을 기록하지 않는다(트레이드오프 8). review backlog gauge 가 관측한다.
+        verifyNoInteractions(paymentRecoveryMetrics);
+    }
+
+    @Test
+    @DisplayName("cancel: HOLD_MANUAL 인데 락 후 이미 CANCELING 이 아니면(경합) 결제의 실제 상태를 반환한다")
+    void cancelHoldManualRaceReturnsActualStatus() {
+        when(paymentCancelTransactionService.markCanceling(PAYMENT_ID, OWNER_ID)).thenReturn(markedSnapshot());
+        when(paymentGateway.cancel("pay-key-1", "사용자 요청", "KRW", "cancel:1"))
+                .thenReturn(new TossCancelResponse("different-key", "CANCELED", 11000, "KRW"));
+        when(paymentCancelTransactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.PG_RESPONSE_MISMATCH))
+                .thenReturn(false);
+        // 보정 스케줄러가 먼저 CANCEL_REVIEW 로 격리한 경합.
+        when(paymentCancelTransactionService.findStatus(PAYMENT_ID)).thenReturn(PaymentStatus.CANCEL_REVIEW);
+
+        PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
+
+        assertEquals(PaymentStatus.CANCEL_REVIEW, result);
+        verify(paymentCancelTransactionService, never()).applyDecision(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("cancel: FINALIZE 인데 재락 후 이미 CANCELING 이 아니면(경합) CANCELED 로 단정하지 않고 실제 상태를 반환한다")
+    void cancelFinalizeRaceReturnsActualStatus() {
+        when(paymentCancelTransactionService.markCanceling(PAYMENT_ID, OWNER_ID)).thenReturn(markedSnapshot());
+        when(paymentGateway.cancel("pay-key-1", "사용자 요청", "KRW", "cancel:1"))
+                .thenReturn(new TossCancelResponse("pay-key-1", "CANCELED", 11000, "KRW"));
+        when(paymentCancelTransactionService.applyDecision(eq(PAYMENT_ID), any(CancelDecision.class), eq(PaymentEventSource.NORMAL)))
+                .thenReturn(false);
+        when(paymentCancelTransactionService.findStatus(PAYMENT_ID)).thenReturn(PaymentStatus.CANCEL_REVIEW);
+
+        PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
+
+        assertEquals(PaymentStatus.CANCEL_REVIEW, result);
     }
 
     @Test
@@ -162,6 +202,8 @@ class PaymentCancelServiceTest {
         when(paymentCancelTransactionService.loadCancelingSnapshot(PAYMENT_ID)).thenReturn(markedSnapshot());
         when(paymentGateway.getPaymentByPaymentKey("pay-key-1"))
                 .thenReturn(lookup("pay-key-1", "CANCELED", "KRW"));
+        when(paymentCancelTransactionService.applyDecision(eq(PAYMENT_ID), any(CancelDecision.class), eq(PaymentEventSource.RECOVERY)))
+                .thenReturn(true);
 
         CancelOutcome outcome = paymentCancelService.recoverCanceling(PAYMENT_ID);
 
@@ -183,6 +225,8 @@ class PaymentCancelServiceTest {
                 .thenReturn(lookup("pay-key-1", "DONE", "KRW"));
         when(paymentGateway.cancel("pay-key-1", "CANCEL_RECOVERY", "KRW", "cancel:1"))
                 .thenReturn(new TossCancelResponse("pay-key-1", "CANCELED", 11000, "KRW"));
+        when(paymentCancelTransactionService.applyDecision(eq(PAYMENT_ID), any(CancelDecision.class), eq(PaymentEventSource.RECOVERY)))
+                .thenReturn(true);
 
         CancelOutcome outcome = paymentCancelService.recoverCanceling(PAYMENT_ID);
 
@@ -230,18 +274,37 @@ class PaymentCancelServiceTest {
     }
 
     @Test
-    @DisplayName("recoverCanceling: 조회 paymentKey 불일치면 HOLD_MANUAL, 재취소/적용 없이 CANCELING 유지")
+    @DisplayName("recoverCanceling: 조회 paymentKey 불일치면 재취소/적용 없이 CANCEL_REVIEW 로 격리하고 held_manual 1회 기록")
     void recoverCancelingPaymentKeyMismatchHoldManual() {
         when(paymentCancelTransactionService.loadCancelingSnapshot(PAYMENT_ID)).thenReturn(markedSnapshot());
         when(paymentGateway.getPaymentByPaymentKey("pay-key-1"))
                 .thenReturn(lookup("different-pay-key", "DONE", "KRW"));
+        when(paymentCancelTransactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.PG_RESPONSE_MISMATCH))
+                .thenReturn(true);
 
         CancelOutcome outcome = paymentCancelService.recoverCanceling(PAYMENT_ID);
 
         assertEquals(CancelOutcome.HELD_MANUAL, outcome);
         verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
         verify(paymentCancelTransactionService, never()).applyDecision(any(), any(), any());
+        verify(paymentCancelTransactionService).holdForReview(PAYMENT_ID, PaymentReviewReason.PG_RESPONSE_MISMATCH);
         verify(paymentRecoveryMetrics).record(CancelOutcome.HELD_MANUAL);
+    }
+
+    @Test
+    @DisplayName("recoverCanceling: HOLD_MANUAL 인데 락 후 이미 CANCELING 이 아니면 NOOP, held_manual 미기록")
+    void recoverCancelingHoldManualRaceIsNoop() {
+        when(paymentCancelTransactionService.loadCancelingSnapshot(PAYMENT_ID)).thenReturn(markedSnapshot());
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1"))
+                .thenReturn(lookup("pay-key-1", "IN_PROGRESS", "KRW"));
+        when(paymentCancelTransactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.UNKNOWN_PG_STATUS))
+                .thenReturn(false);
+
+        CancelOutcome outcome = paymentCancelService.recoverCanceling(PAYMENT_ID);
+
+        assertEquals(CancelOutcome.NOOP_NOT_CANCELING, outcome);
+        verify(paymentRecoveryMetrics).record(CancelOutcome.NOOP_NOT_CANCELING);
+        verify(paymentRecoveryMetrics, never()).record(CancelOutcome.HELD_MANUAL);
     }
 
     @Test

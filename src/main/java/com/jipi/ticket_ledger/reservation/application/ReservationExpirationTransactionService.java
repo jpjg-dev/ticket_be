@@ -16,12 +16,19 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class ReservationExpirationTransactionService {
+
+    // 만료가 건드리면 안 되는 결제 상태. CONFIRMING=보정 담당, CONFIRM_REVIEW=관리자 종결 담당.
+    // findExpiredPendingIds 의 not exists 조건과 같은 집합이어야 한다.
+    private static final Set<PaymentStatus> EXPIRY_BLOCKING_PAYMENT_STATUSES =
+            EnumSet.of(PaymentStatus.CONFIRMING, PaymentStatus.CONFIRM_REVIEW);
 
     private final ReservationRepository reservationRepository;
     private final PaymentRepository paymentRepository;
@@ -38,9 +45,10 @@ public class ReservationExpirationTransactionService {
             return 0;
         }
 
-        if (payment != null && payment.getStatus() == PaymentStatus.CONFIRMING) {
+        if (payment != null && EXPIRY_BLOCKING_PAYMENT_STATUSES.contains(payment.getStatus())) {
             log.warn("event={} orderId={} paymentId={} reservationGroupId={} reason={}",
-                    LogEvents.RESERVATION_EXPIRE_START, payment.getOrderId(), payment.getId(), reservationGroup.getId(), "SKIP_CONFIRMING_PAYMENT");
+                    LogEvents.RESERVATION_EXPIRE_START, payment.getOrderId(), payment.getId(), reservationGroup.getId(),
+                    "SKIP_" + payment.getStatus().name() + "_PAYMENT");
             return 0;
         }
 

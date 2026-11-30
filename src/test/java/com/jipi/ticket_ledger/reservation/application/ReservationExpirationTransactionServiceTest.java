@@ -4,6 +4,7 @@ import com.jipi.ticket_ledger.event.domain.Event;
 import com.jipi.ticket_ledger.event.domain.Schedule;
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
@@ -31,6 +32,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -96,6 +98,26 @@ class ReservationExpirationTransactionServiceTest {
         assertEquals(ReservationGroupStatus.PENDING, fixture.group().getStatus());
         assertEquals(SeatStatus.HELD, fixture.reservations().getFirst().getSeat().getStatus());
         verify(reservationRepository, never()).findByReservationGroupIdWithSeat(12L);
+    }
+
+    @Test
+    @DisplayName("expireGroup: CONFIRM_REVIEW 결제는 관리자 종결 대상이라 건너뛴다(좌석 HELD 유지)")
+    void skipsConfirmReviewPayment() {
+        Fixture fixture = createFixture(14L);
+        fixture.payment().confirming(java.time.Instant.now());
+        fixture.payment().holdForConfirmReview(PaymentReviewReason.UNKNOWN_PG_STATUS);
+        when(paymentRepository.findByReservationGroupIdForUpdate(14L)).thenReturn(Optional.of(fixture.payment()));
+        when(reservationGroupRepository.findByIdForUpdate(14L)).thenReturn(Optional.of(fixture.group()));
+        // 가드가 없으면 이 예약을 읽어 만료시킨다. 가드 도입 후에는 호출되지 않으므로 lenient.
+        lenient().when(reservationRepository.findByReservationGroupIdWithSeat(14L)).thenReturn(fixture.reservations());
+
+        int expiredCount = transactionService.expireGroup(14L, "SCHEDULER");
+
+        assertEquals(0, expiredCount);
+        assertEquals(PaymentStatus.CONFIRM_REVIEW, fixture.payment().getStatus());
+        assertEquals(ReservationGroupStatus.PENDING, fixture.group().getStatus());
+        assertEquals(SeatStatus.HELD, fixture.reservations().getFirst().getSeat().getStatus());
+        verify(reservationRepository, never()).findByReservationGroupIdWithSeat(14L);
     }
 
     @Test

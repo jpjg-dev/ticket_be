@@ -2,6 +2,7 @@ package com.jipi.ticket_ledger.payment.application.recovery;
 
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEvent;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
@@ -58,6 +59,24 @@ public class PaymentRecoveryTransactionService {
     }
 
     /**
+     * HOLD_MANUAL 결정을 락 하에서 CONFIRM_REVIEW 로 격리한다(PG 호출 없음).
+     * 락 후 여전히 CONFIRMING 일 때만 전이해 true, 이미 해소됐거나 없으면 무쓰기 false(멱등).
+     * 예약/좌석은 건드리지 않는다 — 돈이 빠졌는지 모르므로 좌석을 HELD 로 잡아둔 채 관리자에게 넘긴다.
+     */
+    @Transactional
+    public boolean holdForReview(Long paymentId, PaymentReviewReason reason) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElse(null);
+        if (payment == null || payment.getStatus() != PaymentStatus.CONFIRMING) {
+            return false;
+        }
+        payment.holdForConfirmReview(reason);
+        // 실제 전이가 일어난 경우에만 남긴다(경합 NOOP 은 로그 없음). 취소 측 holdForReview 와 대칭.
+        log.error("CONFIRMING payment moved to CONFIRM_REVIEW for manual review. paymentId={} orderId={} reviewReason={}",
+                payment.getId(), payment.getOrderId(), reason);
+        return true;
+    }
+
+    /**
      * (4) write 트랜잭션에서 행 락을 다시 잡고 결정을 적용한다.
      * 환불 호출은 이미 외부에서 끝난 상태로 진입한다(REFUND_THEN_FAIL 은 여기서 실패 처리만).
      */
@@ -99,8 +118,9 @@ public class PaymentRecoveryTransactionService {
                 return RecoveryOutcome.REFUNDED_FAILED;
             }
             default -> {
-                // HOLD_MANUAL 은 오케스트레이터가 applyDecision 을 호출하지 않는다. 방어적으로 무쓰기 반환.
-                return RecoveryOutcome.HELD_MANUAL;
+                // 방어 코드(도달 불가): HOLD_MANUAL 은 오케스트레이터가 holdForReview 로 격리한다.
+                // 전이 없이 HELD_MANUAL 을 반환하면 held_manual 지표가 부풀므로 무쓰기 NOOP 으로 답한다.
+                return RecoveryOutcome.NOOP_NOT_CONFIRMING;
             }
         }
     }

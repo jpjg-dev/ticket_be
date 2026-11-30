@@ -7,6 +7,7 @@ import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentEventOutbox;
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.global.log.PaymentLogFormatter;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
@@ -112,27 +113,48 @@ public class PaymentCancelTransactionService {
     }
 
     /**
-     * (2) write 트랜잭션에서 행 락을 다시 잡고 CANCELING 을 재확인한 뒤 결정을 적용한다.
-     * <ul>
-     *   <li>CANCELING 이 아니면 no-op(멱등) — 이미 취소 완료됐거나 상태가 바뀐 경우</li>
-     *   <li>FINALIZE → payment.cancel + group.cancel + reservation.cancel + seat.releaseBooked</li>
-     *   <li>HOLD_MANUAL → 무쓰기 error 로그</li>
-     * </ul>
-     * CANCEL_AGAIN 은 오케스트레이터가 처리하며 이 메서드로 오지 않는다.
+     * HOLD_MANUAL 결정을 락 하에서 CANCEL_REVIEW 로 격리한다(PG 호출 없음).
+     * 락 후 여전히 CANCELING 일 때만 전이해 true, 이미 해소됐거나 없으면 무쓰기 false(멱등).
+     * 그룹 CONFIRMED·좌석 BOOKED 는 그대로 둔다 — 환불 여부를 모르므로 좌석을 재판매하지 않는다.
      */
     @Transactional
-    public void applyDecision(Long paymentId, CancelDecision decision, PaymentEventSource eventSource) {
+    public boolean holdForReview(Long paymentId, PaymentReviewReason reason) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElse(null);
+        if (payment == null || payment.getStatus() != PaymentStatus.CANCELING) {
+            return false;
+        }
+        payment.holdForCancelReview(reason);
+        log.error("event={} orderId={} paymentId={} reservationGroupId={} reason={} reviewReason={} paymentKeyMasked={}",
+                LogEvents.PAYMENT_CANCEL_REJECT, payment.getOrderId(), payment.getId(),
+                payment.getReservationGroup().getId(), "HOLD_MANUAL_CANCEL_REVIEW", reason,
+                PaymentLogFormatter.maskPaymentKey(payment.getPaymentKey()));
+        return true;
+    }
+
+    /**
+     * (2) write 트랜잭션에서 행 락을 다시 잡고 CANCELING 을 재확인한 뒤 결정을 적용한다.
+     * <ul>
+     *   <li>CANCELING 이 아니면 no-op(멱등) false — 이미 취소 완료됐거나 다른 경로가 상태를 바꾼 경우</li>
+     *   <li>FINALIZE → payment.cancel + group.cancel + reservation.cancel + seat.releaseBooked 후 true</li>
+     * </ul>
+     * 이 메서드로는 FINALIZE 만 온다. HOLD_MANUAL 은 {@link #holdForReview}, CANCEL_AGAIN 은 오케스트레이터가 처리하므로
+     * 두 분기는 도달 불가한 방어 코드(무쓰기 false)다.
+     *
+     * @return 실제로 CANCELED 로 전이했으면 true
+     */
+    @Transactional
+    public boolean applyDecision(Long paymentId, CancelDecision decision, PaymentEventSource eventSource) {
         Payment payment = paymentRepository.findByIdForUpdate(paymentId)
                 .orElseThrow(() -> new EntityNotFoundException("결제를 찾을 수 없습니다."));
 
         if (payment.getStatus() != PaymentStatus.CANCELING) {
             // 재락 시점에 이미 취소 완료됐거나 상태가 바뀜 → 멱등 no-op.
-            return;
+            return false;
         }
 
         Long reservationGroupId = payment.getReservationGroup().getId();
 
-        switch (decision.action()) {
+        return switch (decision.action()) {
             case FINALIZE -> {
                 List<Reservation> reservations = getReservationsForPayment(payment);
                 applyCancellation(payment, reservations);
@@ -140,14 +162,19 @@ public class PaymentCancelTransactionService {
                 log.info("event={} orderId={} paymentId={} reservationGroupId={} reason={} pgStatus={} paymentKeyMasked={}",
                         LogEvents.PAYMENT_CANCEL_SUCCESS, payment.getOrderId(), payment.getId(), reservationGroupId,
                         "FINALIZE", payment.getPgStatus(), PaymentLogFormatter.maskPaymentKey(payment.getPaymentKey()));
+                yield true;
             }
-            case HOLD_MANUAL -> log.error("event={} orderId={} paymentId={} reservationGroupId={} reason={} paymentKeyMasked={}",
-                    LogEvents.PAYMENT_CANCEL_REJECT, payment.getOrderId(), payment.getId(), reservationGroupId,
-                    "HOLD_MANUAL", PaymentLogFormatter.maskPaymentKey(payment.getPaymentKey()));
-            case CANCEL_AGAIN -> {
-                // 오케스트레이터가 처리(CANCELING 유지). 방어적으로 무쓰기.
-            }
-        }
+            // 방어 코드(도달 불가): HOLD_MANUAL 은 holdForReview, CANCEL_AGAIN 은 오케스트레이터가 처리한다. 무쓰기.
+            case HOLD_MANUAL, CANCEL_AGAIN -> false;
+        };
+    }
+
+    /** 결제의 현재 상태를 읽는다(동기 취소 경합 시 추측 대신 실제 상태를 응답하기 위함). */
+    @Transactional(readOnly = true)
+    public PaymentStatus findStatus(Long paymentId) {
+        return paymentRepository.findById(paymentId)
+                .map(Payment::getStatus)
+                .orElseThrow(() -> new EntityNotFoundException("결제를 찾을 수 없습니다."));
     }
 
     private void verifyOwner(Payment payment, Long requesterUserId, Long reservationGroupId, Long ownerUserId) {

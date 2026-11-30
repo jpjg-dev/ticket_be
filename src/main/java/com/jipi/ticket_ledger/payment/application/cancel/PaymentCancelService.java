@@ -38,7 +38,9 @@ public class PaymentCancelService {
     /**
      * 동기 취소. 소유자 검증·멱등 단축·반환 시맨틱은 P2 그대로다(메트릭은 비동기 보정 경로에서만 기록).
      *
-     * @return 확정된 최종 상태 — FINALIZE(또는 이미 CANCELED) 시 {@code CANCELED}, 그 외 미확정/보류는 {@code CANCELING}.
+     * @return 확정 시 CANCELED, 판단 불가로 격리 시 CANCEL_REVIEW, 그 외 미확정은 CANCELING.
+     *         재락 시점에 다른 경로(보정 스케줄러 등)가 먼저 상태를 바꿔 이 요청의 전이가 no-op 이면
+     *         추측하지 않고 결제의 실제 현재 상태를 다시 읽어 반환한다.
      */
     public PaymentStatus cancel(Long paymentId, String cancelReason, Long requesterUserId) {
         CancelingPaymentSnapshot snapshot = paymentCancelTransactionService.markCanceling(paymentId, requesterUserId);
@@ -48,7 +50,13 @@ public class PaymentCancelService {
         }
 
         CancelOutcome outcome = requestCancelDecideApply(snapshot, cancelReason, PaymentEventSource.NORMAL);
-        return outcome == CancelOutcome.CANCELED ? PaymentStatus.CANCELED : PaymentStatus.CANCELING;
+        return switch (outcome) {
+            case CANCELED -> PaymentStatus.CANCELED;
+            case HELD_MANUAL -> PaymentStatus.CANCEL_REVIEW;
+            // 경합: 락 후 이미 CANCELING 이 아님 → 실제 상태(CANCELED/CANCEL_REVIEW 등)를 그대로 응답한다.
+            case NOOP_NOT_CANCELING -> paymentCancelTransactionService.findStatus(paymentId);
+            default -> PaymentStatus.CANCELING;
+        };
     }
 
     /**
@@ -56,9 +64,9 @@ public class PaymentCancelService {
      * <ol>
      *   <li>readonly 스냅샷 로드 → null 이면 skip(이미 해소)</li>
      *   <li>paymentKey 로 PG 조회(tx 밖). 실패 시 무쓰기 CANCELING 유지</li>
-     *   <li>정책 결정: FINALIZE → apply / CANCEL_AGAIN → 동기와 같은 재취소 파이프라인 공유 / HOLD_MANUAL → 무쓰기</li>
+     *   <li>정책 결정: FINALIZE → apply / CANCEL_AGAIN → 동기와 같은 재취소 파이프라인 공유 / HOLD_MANUAL → CANCEL_REVIEW 격리</li>
      * </ol>
-     * confirm 보정과 달리 APPROVED 복귀(REVERT)는 존재하지 않는다 — 탈출구는 CANCELED(또는 수동 HOLD)뿐이다.
+     * confirm 보정과 달리 APPROVED 복귀(REVERT)는 존재하지 않는다 — 탈출구는 CANCELED(또는 CANCEL_REVIEW 격리)뿐이다.
      */
     public CancelOutcome recoverCanceling(Long paymentId) {
         CancelingPaymentSnapshot snapshot = paymentCancelTransactionService.loadCancelingSnapshot(paymentId);
@@ -78,14 +86,7 @@ public class PaymentCancelService {
 
         CancelDecision decision = PaymentCancelPolicy.decide(snapshot, PgCancelState.from(lookup));
         return switch (decision.action()) {
-            case FINALIZE -> {
-                paymentCancelTransactionService.applyDecision(
-                        snapshot.paymentId(),
-                        decision,
-                        PaymentEventSource.RECOVERY
-                );
-                yield record(CancelOutcome.CANCELED);
-            }
+            case FINALIZE -> record(finalize(snapshot, decision, PaymentEventSource.RECOVERY));
             // 아직 승인(DONE) → 동기 경로와 동일한 재취소 파이프라인을 같은 멱등키로 공유한다.
             case CANCEL_AGAIN -> record(requestCancelDecideApply(
                     snapshot,
@@ -93,8 +94,8 @@ public class PaymentCancelService {
                     PaymentEventSource.RECOVERY
             ));
             case HOLD_MANUAL -> {
-                logCancelReject(snapshot, "PG_CANCEL_RECOVERY_HOLD_MANUAL");
-                yield record(CancelOutcome.HELD_MANUAL);
+                logCancelReject(snapshot, "PG_CANCEL_RECOVERY_HOLD_MANUAL", true);
+                yield record(holdForReview(snapshot, decision));
             }
         };
     }
@@ -117,12 +118,11 @@ public class PaymentCancelService {
 
         CancelDecision decision = PaymentCancelPolicy.decide(snapshot, pgState);
         if (decision.action() == CancelAction.FINALIZE) {
-            paymentCancelTransactionService.applyDecision(snapshot.paymentId(), decision, eventSource);
-            return CancelOutcome.CANCELED;
+            return finalize(snapshot, decision, eventSource);
         }
         if (decision.action() == CancelAction.HOLD_MANUAL) {
             logCancelReject(snapshot, "PG_CANCEL_HOLD_MANUAL", true);
-            return CancelOutcome.HELD_MANUAL;
+            return holdForReview(snapshot, decision);
         }
         // CANCEL_AGAIN → 아직 취소가 안 먹음(여전히 DONE). CANCELING 유지, 무쓰기.
         logCancelReject(snapshot, "PG_CANCEL_NOT_YET_KEEP_CANCELING");
@@ -154,6 +154,18 @@ public class PaymentCancelService {
                 return null;
             }
         }
+    }
+
+    /** FINALIZE 적용. 재락 후 실제로 CANCELED 로 전이했을 때만 CANCELED, 이미 CANCELING 이 아니면(경합) NOOP. */
+    private CancelOutcome finalize(CancelingPaymentSnapshot snapshot, CancelDecision decision, PaymentEventSource eventSource) {
+        boolean applied = paymentCancelTransactionService.applyDecision(snapshot.paymentId(), decision, eventSource);
+        return applied ? CancelOutcome.CANCELED : CancelOutcome.NOOP_NOT_CANCELING;
+    }
+
+    /** HOLD_MANUAL → CANCEL_REVIEW 격리. 실제 전이가 일어났을 때만 HELD_MANUAL(메트릭 건당 1회), 경합이면 NOOP. */
+    private CancelOutcome holdForReview(CancelingPaymentSnapshot snapshot, CancelDecision decision) {
+        boolean held = paymentCancelTransactionService.holdForReview(snapshot.paymentId(), decision.reviewReason());
+        return held ? CancelOutcome.HELD_MANUAL : CancelOutcome.NOOP_NOT_CANCELING;
     }
 
     private CancelOutcome record(CancelOutcome outcome) {

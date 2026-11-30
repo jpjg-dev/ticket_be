@@ -1,10 +1,12 @@
 package com.jipi.ticket_ledger.payment.application.cancel;
 
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayState;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class PaymentCancelPolicyTest {
 
@@ -102,5 +104,53 @@ class PaymentCancelPolicyTest {
                 snapshot(), pg("pay-key-1", "IN_PROGRESS", 11000, 11000, "KRW"));
 
         assertEquals(CancelAction.HOLD_MANUAL, decision.action());
+    }
+
+    @Test
+    @DisplayName("사유: CANCELED + paymentKey/금액/통화 불일치 → PG_RESPONSE_MISMATCH")
+    void canceledResponseMismatchReason() {
+        assertEquals(PaymentReviewReason.PG_RESPONSE_MISMATCH, PaymentCancelPolicy.decide(
+                snapshot(), pg("different-key", "CANCELED", 11000, 0, "KRW")).reviewReason());
+        assertEquals(PaymentReviewReason.PG_RESPONSE_MISMATCH, PaymentCancelPolicy.decide(
+                snapshot(), pg("pay-key-1", "CANCELED", 9999, 0, "KRW")).reviewReason());
+        assertEquals(PaymentReviewReason.PG_RESPONSE_MISMATCH, PaymentCancelPolicy.decide(
+                snapshot(), pg("pay-key-1", "CANCELED", 11000, 0, "USD")).reviewReason());
+    }
+
+    @Test
+    @DisplayName("사유: 취소 상태지만 잔액이 남거나 불명 → REFUND_NOT_CONFIRMED")
+    void refundNotConfirmedReason() {
+        assertEquals(PaymentReviewReason.REFUND_NOT_CONFIRMED, PaymentCancelPolicy.decide(
+                snapshot(), pg("pay-key-1", "PARTIAL_CANCELED", 11000, 5000, "KRW")).reviewReason());
+        assertEquals(PaymentReviewReason.REFUND_NOT_CONFIRMED, PaymentCancelPolicy.decide(
+                snapshot(), pg("pay-key-1", "CANCELED", 11000, null, "KRW")).reviewReason());
+    }
+
+    @Test
+    @DisplayName("사유: DONE + 응답값 불일치 → PG_RESPONSE_MISMATCH")
+    void approvedResponseMismatchReason() {
+        CancelDecision decision = PaymentCancelPolicy.decide(
+                snapshot(), pg("different-key", "DONE", 11000, 11000, "KRW"));
+
+        assertEquals(CancelAction.HOLD_MANUAL, decision.action());
+        assertEquals(PaymentReviewReason.PG_RESPONSE_MISMATCH, decision.reviewReason());
+    }
+
+    @Test
+    @DisplayName("사유: 그 외 PG 상태(IN_PROGRESS/ABORTED/알 수 없음) → UNKNOWN_PG_STATUS")
+    void otherStatusReason() {
+        assertEquals(PaymentReviewReason.UNKNOWN_PG_STATUS, PaymentCancelPolicy.decide(
+                snapshot(), pg("pay-key-1", "IN_PROGRESS", 11000, 11000, "KRW")).reviewReason());
+        assertEquals(PaymentReviewReason.UNKNOWN_PG_STATUS, PaymentCancelPolicy.decide(
+                snapshot(), pg("pay-key-1", "ABORTED", 11000, 11000, "KRW")).reviewReason());
+        assertEquals(PaymentReviewReason.UNKNOWN_PG_STATUS, PaymentCancelPolicy.decide(
+                snapshot(), pg("pay-key-1", "NEW_STATUS", 11000, 11000, "KRW")).reviewReason());
+    }
+
+    @Test
+    @DisplayName("사유: FINALIZE/CANCEL_AGAIN 은 수동 확인 사유가 없다")
+    void automaticCancelDecisionsHaveNoReason() {
+        assertNull(PaymentCancelPolicy.decide(snapshot(), pg("pay-key-1", "CANCELED", 11000, 0, "KRW")).reviewReason());
+        assertNull(PaymentCancelPolicy.decide(snapshot(), pg("pay-key-1", "DONE", 11000, 11000, "KRW")).reviewReason());
     }
 }

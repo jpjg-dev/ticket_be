@@ -12,7 +12,7 @@
 | --- | --- |
 | 예약 생성 | 좌석 선점, 다중 좌석 원자성, 예매 오픈 전 차단 |
 | 좌석 동시성 | Redis 선행 락, `Seat.version` 충돌 검출, 제한 DB 비관적 락 fallback |
-| 예약 만료 | `PENDING -> EXPIRED`, `HELD -> AVAILABLE`, `READY -> FAILED` |
+| 예약 만료 | `PENDING -> EXPIRED`, `HELD -> AVAILABLE`, `READY -> FAILED`, `CONFIRMING`/`CONFIRM_REVIEW` 그룹 제외 |
 | 결제 승인 | `CONFIRMING` 마커, 중복 결제 방어, 금액 검증, PG 응답 검증, 상태 확정 |
 | 결제 취소 | 승인 결제만 취소, 좌석 복구, 중복 취소 방어 |
 | 조회 | 공연 캐시, 좌석 조회는 만료를 처리하지 않음(스케줄러 전담) |
@@ -132,6 +132,7 @@
 - [x] 승인 회로가 OPEN이면 `READY`를 `CONFIRMING`으로 바꾸기 전에 `503`으로 거절합니다.
 - [x] 승인 permit 획득 후 결과가 불명이면 `CONFIRMING`을 유지해 보정 대상으로 남깁니다.
 - [x] PG 일반 4xx 거절은 Circuit Breaker 실패율에 포함하지 않습니다.
+- [x] PG 조회 orderId 불일치·알 수 없는 상태면 `CONFIRM_REVIEW`로 격리하고 좌석 `HELD`를 유지하며, 다음 보정 주기에는 PG를 다시 조회하지 않습니다.
 
 실패 케이스:
 
@@ -150,6 +151,15 @@
 - [x] group이 만료면 `ReservationGroup EXPIRED`, `Reservation EXPIRED`, `Seat AVAILABLE`로 전이됩니다.
 - [x] `READY`가 아니면 `IllegalStateException`을 반환합니다.
 
+### `resolve()` (관리자 수동 확인 종결)
+
+- [x] `CONFIRM_REVIEW` → `Payment FAILED / ReservationGroup EXPIRED / Reservation EXPIRED / Seat AVAILABLE`, Outbox 이벤트 없음.
+- [x] `CANCEL_REVIEW` → `Payment CANCELED / ReservationGroup CANCELED / Reservation CANCELED / Seat AVAILABLE` + `PaymentCanceled(source=MANUAL)`.
+- [x] 재호출(이미 처리됨)은 `409`이고 감사 행은 1건만 남습니다.
+- [x] 결제가 없으면 `404`, 사유 누락/200자 초과는 `400`, 관리자가 아니면 `403`입니다.
+- [x] PG를 호출하지 않습니다.
+- [x] 목록은 REVIEW 두 상태만 진입 시각(`confirming_at`/`canceling_at`) 오름차순으로 반환합니다.
+
 ### `cancelPayment()`
 
 - [x] `APPROVED` 결제만 `CANCELING`으로 전이할 수 있습니다.
@@ -162,8 +172,8 @@
 - [x] `APPROVED`/`CANCELING`이 아니면 `IllegalStateException`을 반환합니다.
 - [x] `paymentKey`가 없으면 `IllegalStateException`을 반환합니다.
 - [x] 결제 소유자가 아니면 `ForbiddenAccessException`(HTTP `403`)을 반환합니다.
-- [x] PG 응답의 결제키/원결제 금액/통화가 불일치하면 상태를 바꾸지 않고 `CANCELING` 수동 보류로 남깁니다.
-- [x] PG 상태가 `PARTIAL_CANCELED`이고 취소 가능 잔액이 남으면 `CANCELING / CONFIRMED / BOOKED`를 유지합니다.
+- [x] PG 응답의 결제키/원결제 금액/통화가 불일치하면 `CANCEL_REVIEW(PG_RESPONSE_MISMATCH)`로 격리하고 응답 상태도 `CANCEL_REVIEW`입니다.
+- [x] PG 상태가 `PARTIAL_CANCELED`이고 취소 가능 잔액이 남으면 `CANCEL_REVIEW(REFUND_NOT_CONFIRMED) / CONFIRMED / BOOKED`가 됩니다.
 - [x] PG 상태명과 무관하게 `balanceAmount=0`인 전액 환불 결과만 내부 취소와 좌석 반환으로 확정합니다.
 
 ### `recoverCanceling()`
@@ -172,7 +182,7 @@
 - [x] 조회 결과가 `DONE`이면 같은 idempotency key로 PG 취소를 재요청한 뒤 확정합니다.
 - [x] 재취소 후에도 `DONE`이면 `CANCELING`을 유지합니다.
 - [x] 재취소와 재조회가 모두 실패하면 `CANCELING`을 유지합니다.
-- [x] 결제키 불일치면 상태를 바꾸지 않고 수동 보류로 남깁니다.
+- [x] 결제키 불일치면 `CANCEL_REVIEW`로 격리하고 다음 주기에 PG를 다시 조회하지 않습니다.
 - [x] 대상이 이미 `CANCELING`이 아니면 아무것도 하지 않습니다.
 - [x] 어떤 경로에서도 `CANCELING -> APPROVED` 되돌림은 발생하지 않습니다.
 
@@ -219,7 +229,7 @@
 - [x] 다른 사용자 조회 시 `IllegalStateException`을 반환합니다.
 - [x] `ReservationGroup.status`가 `CONFIRMED`, `CANCELED`인 예매를 group 기준으로 반환합니다.
 - [x] 마이페이지 예매 상태 값은 `ReservationGroup.status`를 사용합니다.
-- [x] `APPROVED`, `CANCELED` 결제를 group 기준으로 반환합니다.
+- [x] `APPROVED`, `CANCELING`, `CANCEL_REVIEW`, `CANCELED` 결제를 group 기준으로 반환합니다.
 - [x] 결제 취소에 필요한 `paymentId`와 좌석 목록을 포함합니다.
 - [x] 컨트롤러가 path variable `userId`와 principal `userId`를 서비스로 전달합니다.
 

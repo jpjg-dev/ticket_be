@@ -67,10 +67,13 @@ public class PaymentRecoveryService {
         }
 
         if (decision.action() == RecoveryAction.HOLD_MANUAL) {
-            // 주문 불일치나 알 수 없는 PG 상태는 자동 변경하지 않고 운영 확인 대상으로 남긴다.
-            log.error("CONFIRMING payment requires manual review. paymentId={} ourOrderId={} pgOrderId={} pgStatus={}",
-                    paymentId, snapshot.orderId(), lookup.orderId(), lookup.status());
-            return record(RecoveryOutcome.HELD_MANUAL);
+            // 주문 불일치나 알 수 없는 PG 상태는 자동 변경하지 않고 CONFIRM_REVIEW 로 격리해 자동 보정 루프에서 뺀다.
+            // held_manual 은 실제 전이가 일어난 1회만 기록한다(경합으로 이미 해소됐으면 NOOP).
+            // 여기선 판단 근거(PG 응답)만 남기고, 격리 전이 error 로그는 holdForReview 가 전이 시에만 남긴다.
+            log.warn("CONFIRMING payment HOLD_MANUAL decided. paymentId={} ourOrderId={} pgOrderId={} pgStatus={} reviewReason={}",
+                    paymentId, snapshot.orderId(), lookup.orderId(), lookup.status(), decision.reviewReason());
+            boolean held = paymentRecoveryTransactionService.holdForReview(paymentId, decision.reviewReason());
+            return record(held ? RecoveryOutcome.HELD_MANUAL : RecoveryOutcome.NOOP_NOT_CONFIRMING);
         }
 
         if (decision.action() == RecoveryAction.REFUND_THEN_FAIL) {
@@ -148,11 +151,14 @@ public class PaymentRecoveryService {
                 paymentId -> paymentCancelService.recoverCanceling(paymentId).isRecovered());
     }
 
-    /** 스케줄러 주기마다 CONFIRMING/CANCELING 잔량을 세어 backlog gauge 를 갱신한다(스크레이프마다 DB 조회 회피). */
+    /** 스케줄러 주기마다 CONFIRMING/CANCELING 잔량과 CONFIRM_REVIEW/CANCEL_REVIEW 수동 확인 대기 건수를 세어 backlog gauge 를 갱신한다(스크레이프마다 DB 조회 회피). */
     public void updateBacklogGauges() {
         long confirming = paymentRepository.countByStatus(PaymentStatus.CONFIRMING);
         long canceling = paymentRepository.countByStatus(PaymentStatus.CANCELING);
         paymentRecoveryMetrics.updateBacklog(confirming, canceling);
+        paymentRecoveryMetrics.updateReviewBacklog(
+                paymentRepository.countByStatus(PaymentStatus.CONFIRM_REVIEW),
+                paymentRepository.countByStatus(PaymentStatus.CANCEL_REVIEW));
 
         Instant now = clock.instant();
         paymentRecoveryMetrics.updateOldestAge(

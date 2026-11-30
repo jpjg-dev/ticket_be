@@ -34,7 +34,7 @@
 | `Seat` | `AVAILABLE -> HELD` | `HELD -> BOOKED` | `HELD -> AVAILABLE` | `BOOKED -> AVAILABLE` |
 | `ReservationGroup` | `PENDING` | `PENDING -> CONFIRMED` | `PENDING -> EXPIRED` | `CONFIRMED -> CANCELED` |
 | `Reservation` | `PENDING` | `PENDING -> CONFIRMED` | `PENDING -> EXPIRED` | `CONFIRMED -> CANCELED` |
-| `Payment` | `READY` | `READY -> CONFIRMING -> APPROVED` | `READY/CONFIRMING -> FAILED` | `APPROVED -> CANCELING -> CANCELED` |
+| `Payment` | `READY` | `READY -> CONFIRMING -> APPROVED` | `READY/CONFIRMING -> FAILED`, `CONFIRMING -> CONFIRM_REVIEW -> FAILED` | `APPROVED -> CANCELING -> CANCELED`, `CANCELING -> CANCEL_REVIEW -> CANCELED` |
 
 ## 좌석 상태
 
@@ -82,6 +82,8 @@ CANCELED -> CONFIRMED
 | `FAILED` | 결제 실패 또는 만료로 실패 처리됐습니다. |
 | `CANCELING` | 승인된 결제 취소를 시작해 PG 취소 호출 단계에 진입했습니다. 취소 결과는 아직 미확정입니다. |
 | `CANCELED` | 승인된 결제가 취소됐습니다. |
+| `CONFIRM_REVIEW` | 승인 보정이 판단하지 못해(orderId 불일치, 알 수 없는 PG 상태) 격리됐습니다. 좌석 `HELD`를 유지하고 자동 보정·만료에서 빠지며 관리자 종결만 기다립니다. |
+| `CANCEL_REVIEW` | 취소 보정이 판단하지 못해(응답 불일치, 전액 환불 미확인, 알 수 없는 PG 상태) 격리됐습니다. 좌석 `BOOKED`를 유지하고 관리자 종결만 기다립니다. |
 
 `CONFIRMING`, `CANCELING`과 보정 스케줄러는 현재 코드에 반영되어 있습니다. 결제 승인과 취소는 모두 PG 호출 전후로 트랜잭션을 나누고, `CONFIRMING`/`CANCELING`을 장애 복구 기준이 되는 중간 상태로 사용합니다. 두 상태는 모두 "외부 호출을 시도했지만 결과가 아직 확정되지 못한" 회색지대이며, 보정 스케줄러가 각각 `APPROVED`(또는 `FAILED`)/`CANCELED`로 수렴시킵니다.
 
@@ -94,6 +96,10 @@ CONFIRMING -> FAILED      // PG 미승인 확인 (보정 또는 재진입 시)
 READY -> FAILED           // 결제를 시도하지 않은 채 만료
 APPROVED -> CANCELING     // 취소 진입 시 PG 취소 호출 전에 중간 상태를 먼저 커밋
 CANCELING -> CANCELED     // PG 취소 확인 + 내부 상태 확정
+CONFIRMING -> CONFIRM_REVIEW // 보정 HOLD_MANUAL: 락 + 재확인 후 격리(PG 재조회 중단)
+CANCELING -> CANCEL_REVIEW   // 보정/동기 취소 HOLD_MANUAL: 락 + 재확인 후 격리
+CONFIRM_REVIEW -> FAILED     // 관리자 resolve(PG 미호출)
+CANCEL_REVIEW -> CANCELED    // 관리자 resolve(PG 미호출, 환불은 토스 콘솔에서 선처리)
 ```
 
 금지 전이:
@@ -104,6 +110,8 @@ CONFIRMING -> READY
 CANCELING -> APPROVED       // 취소 의도 마킹 후 승인 복귀 없음(REVERT 없음)
 CANCELING -> FAILED
 CANCELED -> *               // 취소 완료는 종단 상태
+CONFIRM_REVIEW / CANCEL_REVIEW -> CONFIRMING / CANCELING   // 자동 보정 대상으로 되돌리지 않음
+CONFIRM_REVIEW -> APPROVED                                // 관리자 수동 승인 없음(범위 밖)
 ```
 
 도메인 가드(`Payment`):
@@ -115,6 +123,10 @@ CANCELED -> *               // 취소 완료는 종단 상태
 | `fail()` | `READY` 또는 `CONFIRMING` | `FAILED` |
 | `startCanceling()` | `APPROVED` | `CANCELING` |
 | `cancel()` | `CANCELING` | `CANCELED` |
+| `holdForConfirmReview()` | `CONFIRMING` | `CONFIRM_REVIEW` |
+| `holdForCancelReview()` | `CANCELING` | `CANCEL_REVIEW` |
+| `failFromReview()` | `CONFIRM_REVIEW` | `FAILED` |
+| `cancelFromReview()` | `CANCEL_REVIEW` | `CANCELED` |
 
 ### `CONFIRMING` 도입 이유
 
@@ -139,7 +151,7 @@ PG 승인(돈이 빠짐)과 내부 상태 확정은 하나의 트랜잭션으로
 
 취소도 승인과 같은 회색지대입니다. PG 취소(돈이 돌아감)와 내부 상태 확정은 하나의 트랜잭션으로 묶을 수 없습니다. 취소 진입 시 `APPROVED -> CANCELING`을 **PG 취소 호출 전에 먼저 커밋**해 두면, 이후 커밋 실패나 프로세스 종료가 발생해도 결제가 `CANCELING`에 남습니다. 이 중간 상태는 두 가지를 보장합니다.
 
-- **사용자의 취소 의도를 보존합니다.** `CANCELING`을 통과한 결제는 어떤 경로로도 `APPROVED`로 되돌아가지 않습니다(REVERT 없음). 탈출구는 `CANCELED`(또는 운영자가 수동 검토하도록 `CANCELING` 유지)뿐입니다.
+- **사용자의 취소 의도를 보존합니다.** `CANCELING`을 통과한 결제는 어떤 경로로도 `APPROVED`로 되돌아가지 않습니다(REVERT 없음). 탈출구는 `CANCELED`(또는 판단 불가 시 `CANCEL_REVIEW` 격리 후 관리자 종결)뿐입니다.
 - **보정 대상을 식별할 수 있습니다.** "취소를 시도했지만 확정되지 못한" 결제를 `CANCELING` row로 남겨 보정 스케줄러가 처리하게 합니다.
 
 `CONFIRMING`이 "승인 시도 후 미확정"이라면 `CANCELING`은 "취소 시도 후 미확정"으로, 두 회색지대는 대칭입니다.
@@ -151,9 +163,9 @@ PG 승인(돈이 빠짐)과 내부 상태 확정은 하나의 트랜잭션으로
 | PG 확인 결과 | 결과 |
 | --- | --- |
 | 취소됨 + paymentKey·원결제 금액·통화 일치 + `balanceAmount=0` | `CANCELING -> CANCELED` + 좌석 release |
-| `PARTIAL_CANCELED` + 취소 가능 잔액 존재 | 자동 처리 안 함, `CANCELING`/`BOOKED` 유지(수동 검토) |
+| `PARTIAL_CANCELED` + 취소 가능 잔액 존재 | 자동 처리 안 함, `CANCEL_REVIEW`로 격리, `BOOKED` 유지(관리자 종결) |
 | 아직 승인(`DONE`) + paymentKey·원결제 금액·통화 일치 | 재취소 발행, `CANCELING` 유지 |
-| 응답값 불일치 또는 잔액 불명 | 자동 처리 안 함, `CANCELING` 유지(수동 검토) |
+| 응답값 불일치 또는 잔액 불명 | 자동 처리 안 함, `CANCEL_REVIEW`로 격리(관리자 종결) |
 | 미확정(timeout·5xx) | 보류, 보정 스케줄러가 이후 처리 |
 
 취소 요청 자체는 확정 응답을 강제하지 않습니다. 확정되지 않으면 예외 대신 `CANCELING` 상태를 반환하고, 스케줄러가 `CANCELED`로 수렴시킵니다. 다만 취소 시작 전 사전 검사(소유자 검증, 상태 검증, `paymentKey` 존재)에 실패하면 마킹 없이 예외를 던집니다.
@@ -171,12 +183,16 @@ PG 승인(돈이 빠짐)과 내부 상태 확정은 하나의 트랜잭션으로
 | 예약 만료 | `READY -> FAILED` | `EXPIRED` | `EXPIRED` | `AVAILABLE` |
 | 결제 취소 진행 | `APPROVED -> CANCELING` | `CONFIRMED` 유지 | `CONFIRMED` 유지 | `BOOKED` 유지 |
 | 결제 취소 | `CANCELING -> CANCELED` | `CANCELED` | `CANCELED` | `AVAILABLE` |
+| 승인 수동 확인 격리 | `CONFIRMING -> CONFIRM_REVIEW` | `PENDING` 유지 | `PENDING` 유지 | `HELD` 유지 |
+| 승인 수동 확인 종결 | `CONFIRM_REVIEW -> FAILED` | `EXPIRED` | `EXPIRED` | `AVAILABLE` |
+| 취소 수동 확인 격리 | `CANCELING -> CANCEL_REVIEW` | `CONFIRMED` 유지 | `CONFIRMED` 유지 | `BOOKED` 유지 |
+| 취소 수동 확인 종결 | `CANCEL_REVIEW -> CANCELED` | `CANCELED` | `CANCELED` | `AVAILABLE` |
 
 PG 승인/취소 요청 후 서버가 응답을 받지 못한 경우에는 `orderId` 조회 결과를 기준으로 내부 상태를 확정합니다. 응답을 받지 못한 채 커밋 실패나 프로세스 종료가 발생하면 결제가 `CONFIRMING`에 남고, 보정 스케줄러가 `orderId`로 PG를 재조회해 위 [confirm 재진입 정책](#confirm-재진입-정책)과 같은 기준으로 수렴시킵니다. 자세한 설계는 [결제 장애 복구 설계](payment-failure-recovery-design.md)를 참고하세요.
 
-현재 구현에서 승인 보정 대상은 오래된 `CONFIRMING`, 취소 보정 대상은 오래된 `CANCELING` 결제입니다. `CONFIRMING`의 PG 조회 결과가 `DONE`이고 예약/좌석이 아직 `PENDING/HELD`이며 금액·통화가 일치하면 내부 상태를 `APPROVED/CONFIRMED/BOOKED`로 확정합니다. PG는 `DONE`이지만 좌석이 유효하지 않거나 금액·통화가 불일치하면 환불 후 실패 상태로 정리합니다(`orderId` 자체가 불일치하면 자동 처리하지 않고 보류). 또한 confirm 요청 처리 중 회색지대로 실패하면 컨트롤러가 같은 보정 로직을 동기로 1회 시도하고, 확정되지 않으면 `CONFIRMING`으로 두어 스케줄러에 위임합니다.
+현재 구현에서 승인 보정 대상은 오래된 `CONFIRMING`, 취소 보정 대상은 오래된 `CANCELING` 결제입니다. `CONFIRMING`의 PG 조회 결과가 `DONE`이고 예약/좌석이 아직 `PENDING/HELD`이며 금액·통화가 일치하면 내부 상태를 `APPROVED/CONFIRMED/BOOKED`로 확정합니다. PG는 `DONE`이지만 좌석이 유효하지 않거나 금액·통화가 불일치하면 환불 후 실패 상태로 정리합니다(`orderId` 자체가 불일치하거나 PG 상태를 알 수 없으면 자동 처리하지 않고 `CONFIRM_REVIEW`로 격리). 또한 confirm 요청 처리 중 회색지대로 실패하면 컨트롤러가 같은 보정 로직을 동기로 1회 시도하고, 확정되지 않으면 `CONFIRMING`으로 두어 스케줄러에 위임합니다.
 
-결제 취소도 대칭입니다. 취소 시작 시 `APPROVED -> CANCELING` 중간 상태를 PG 취소 호출 전에 먼저 커밋하고, PG 취소가 확인되면 `CANCELING -> CANCELED`로 확정하면서 예매·좌석을 함께 정리합니다. `CANCELING`인 동안에는 `ReservationGroup=CONFIRMED`, `Seat=BOOKED`를 유지하므로, 만료 스케줄러는 이 예약을 만료 대상(예매 `PENDING` + 결제가 `CONFIRMING`이 아님)으로 보지 않아 좌석을 풀지 않습니다. 따라서 `CANCELING`이 오래 남아도 이중 판매나 돈 손실은 발생하지 않고, 보정 스케줄러가 `CANCELED`로 수렴시킵니다. 마이페이지 결제 내역에는 `APPROVED`, `CANCELING`, `CANCELED`가 노출됩니다.
+결제 취소도 대칭입니다. 취소 시작 시 `APPROVED -> CANCELING` 중간 상태를 PG 취소 호출 전에 먼저 커밋하고, PG 취소가 확인되면 `CANCELING -> CANCELED`로 확정하면서 예매·좌석을 함께 정리합니다. `CANCELING`인 동안에는 `ReservationGroup=CONFIRMED`, `Seat=BOOKED`를 유지하므로, 만료 스케줄러는 이 예약을 만료 대상(예매 `PENDING` + 결제가 `CONFIRMING`이 아님)으로 보지 않아 좌석을 풀지 않습니다. 따라서 `CANCELING`이 오래 남아도 이중 판매나 돈 손실은 발생하지 않고, 보정 스케줄러가 `CANCELED`로 수렴시킵니다. 마이페이지 결제 내역에는 `APPROVED`, `CANCELING`, `CANCEL_REVIEW`(취소 확인 중), `CANCELED`가 노출됩니다. 만료 후보와 만료 트랜잭션은 `CONFIRMING`과 함께 `CONFIRM_REVIEW` 결제 그룹도 건너뜁니다. 판단 불가 건의 좌석을 시간 기준으로 풀면 결제는 됐는데 좌석이 재판매되는 이중 판매가 생기기 때문입니다.
 
 ## 설계 판단과 트레이드오프
 
@@ -187,6 +203,7 @@ PG 승인/취소 요청 후 서버가 응답을 받지 못한 경우에는 `orde
 | 만료 정리는 스케줄러가 전담합니다. | 좌석 조회마다 회차별 만료를 먼저 처리하는 방식 | 조회마다 만료 후보 SELECT가 실행되는 비용을 없애기 위해서입니다. 만료 후 재판매까지 스케줄러 주기(운영 1분)만큼의 지연을 허용하고, 가장 오래 만료된 그룹부터 처리합니다. 결제 준비·승인·보정은 각자 `expiresAt`을 검사하므로 정합성은 유지됩니다. |
 | 만료 후보에서 `CONFIRMING` 결제 그룹을 제외합니다. | 후보로 가져온 뒤 트랜잭션 안에서만 건너뛰는 방식 | 건너뛴 그룹이 매 주기 페이지 앞자리를 차지해 다른 만료 그룹을 막지 않도록 하기 위해서입니다. 조회 직후 경합은 트랜잭션 안 재확인이 계속 막습니다. |
 | 결제 승인·취소 중간 상태로 `CONFIRMING`/`CANCELING`을 둡니다. | PG 호출 동안 DB 락을 계속 잡는 방식 | 외부 호출 시간을 트랜잭션 밖으로 빼면서 크래시 이후 보정할 상태를 남기기 위해서입니다. 취소도 승인과 같은 회색지대라 대칭 구조로 둡니다. |
+| 판단 불가 건을 `CONFIRM_REVIEW`/`CANCEL_REVIEW`로 격리하고 관리자가 종결합니다. | 시간 기반 자동 만료·자동 실패, 또는 `CONFIRMING`/`CANCELING` 유지 후 매 주기 재조회 | 돈이 빠졌는지 모르는 건을 자동으로 풀면 이중 판매가 생기고, 그대로 두면 매 주기 같은 PG 재조회와 보류가 반복됩니다. 상태를 둘로 나눠 상태만 보고 종결 결과(실패 vs 취소 완료)가 정해지게 했습니다. |
 | 화면 표시 상태는 프론트에서 계산합니다. | 백엔드가 `displayStatus`를 내려주는 방식 | `UPCOMING`, `NOW_SHOWING`, `ENDED`는 도메인 정합성이 아니라 화면 표시값이기 때문입니다. |
 | 좌석 ID 순서로 Redis 락을 즉시 획득하고 `Seat.version`으로 최종 충돌을 검출합니다. | 정상 경로에서 DB 비관적 락 대기 | 같은 좌석의 대기자를 DB 커넥션 밖에서 거부해 Hikari 고갈을 줄입니다. Redis 락이 작업 중 만료되거나 보호가 사라져도 `@Version`이 늦은 커밋을 거부하며 서버 자동 재시도는 하지 않습니다. Redis 장애가 첫 락 획득 전에 확인된 경우에만 동시 실행을 제한한 DB `PESSIMISTIC_WRITE` fallback을 사용합니다. |
 

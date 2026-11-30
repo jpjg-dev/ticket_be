@@ -58,6 +58,13 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             """)
     List<Long> findStaleCancelingIds(@Param("threshold") Instant threshold, Pageable pageable);
 
+    // 관리자 수동 확인 목록용. 상태별로 회색지대 진입 시각(승인 확인=confirming_at, 취소 확인=canceling_at) 오름차순.
+    // 두 컬럼 타입이 달라(confirming_at=timestamptz, canceling_at=timestamp) CASE 로 한 쿼리에서 섞어 정렬하면
+    // DB 세션 타임존 변환으로 순서가 어긋난다. 상태별로 따로 읽고 Instant 기준으로 합친다(PaymentReviewAdminService).
+    List<Payment> findByStatusOrderByConfirmingAtAscIdAsc(PaymentStatus status, Pageable pageable);
+
+    List<Payment> findByStatusOrderByCancelingAtAscIdAsc(PaymentStatus status, Pageable pageable);
+
     @Query("""
             select p
             from Payment p

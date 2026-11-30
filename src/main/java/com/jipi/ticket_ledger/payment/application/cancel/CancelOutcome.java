@@ -7,7 +7,7 @@ package com.jipi.ticket_ledger.payment.application.cancel;
 public enum CancelOutcome {
     CANCELED(true),           // PG 취소 확인 → 취소 확정으로 수렴
     KEEP_CANCELING(false),    // PG 가 아직 승인(DONE) → 취소 미확정, CANCELING 유지(다음 주기 재시도)
-    HELD_MANUAL(false),       // paymentKey/통화 불일치 등 의심 → 자동 조치 안 함, CANCELING 유지
+    HELD_MANUAL(false),       // 판단 불가로 CANCEL_REVIEW 격리(자동 조치 안 함)
     LOOKUP_UNRESOLVED(false), // PG 조회 실패로 상태 미확정(timeout 등) → CANCELING 유지, 다음 주기 재시도
     CANCEL_UNRESOLVED(false), // PG 취소 호출 실패 + 폴백 조회도 미확정 → CANCELING 유지, 다음 주기 재시도
     NOOP_NOT_CANCELING(false);// 로드 시점에 CANCELING 아님 → 무처리(이미 해소)

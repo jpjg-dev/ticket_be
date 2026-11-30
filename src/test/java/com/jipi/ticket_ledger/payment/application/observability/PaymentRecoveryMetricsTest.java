@@ -111,6 +111,20 @@ class PaymentRecoveryMetricsTest {
     }
 
     @Test
+    @DisplayName("review backlog gauge 는 confirm_review/cancel_review 건수를 반영하고 회색지대 gauge 와 독립이다")
+    void reviewBacklogGauge() {
+        assertEquals(0.0, registry.get(BACKLOG).tag("status", "confirm_review").gauge().value());
+        assertEquals(0.0, registry.get(BACKLOG).tag("status", "cancel_review").gauge().value());
+
+        metrics.updateReviewBacklog(2L, 1L);
+
+        assertEquals(2.0, registry.get(BACKLOG).tag("status", "confirm_review").gauge().value());
+        assertEquals(1.0, registry.get(BACKLOG).tag("status", "cancel_review").gauge().value());
+        assertEquals(0.0, registry.get(BACKLOG).tag("status", "confirming").gauge().value());
+        assertEquals(0.0, registry.get(BACKLOG).tag("status", "canceling").gauge().value());
+    }
+
+    @Test
     @DisplayName("oldest_age_seconds 게이지는 status 별 최장 체류 시간을 반영한다")
     void oldestAgeGauge() {
         String oldestAge = "payment_gray_zone_oldest_age_seconds";

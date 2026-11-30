@@ -2,6 +2,7 @@ package com.jipi.ticket_ledger.payment.application.recovery;
 
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayState;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroupStatus;
@@ -24,8 +25,8 @@ final class RecoveryPolicy {
      * <ul>
      *   <li>PG 처리 중(READY/IN_PROGRESS/WAITING_FOR_DEPOSIT) → RETRY_LATER</li>
      *   <li>PG 최종 실패/취소(ABORTED/EXPIRED/CANCELED) → FAIL</li>
-     *   <li>알 수 없는 PG 상태 → HOLD_MANUAL</li>
-     *   <li>DONE + orderId 불일치 → HOLD_MANUAL</li>
+     *   <li>알 수 없는 PG 상태 → HOLD_MANUAL(UNKNOWN_PG_STATUS)</li>
+     *   <li>DONE + orderId 불일치 → HOLD_MANUAL(ORDER_ID_MISMATCH)</li>
      *   <li>DONE + orderId 일치 + 금액/통화 불일치 → REFUND_THEN_FAIL(PG_DATA_MISMATCH)</li>
      *   <li>DONE + 전 필드 일치 + 좌석 유효 → APPROVE</li>
      *   <li>DONE + 전 필드 일치 + 좌석 유실 → REFUND_THEN_FAIL(SEAT_UNAVAILABLE)</li>
@@ -40,7 +41,7 @@ final class RecoveryPolicy {
                 return RecoveryDecision.fail();
             }
             case UNKNOWN -> {
-                return RecoveryDecision.holdManual();
+                return RecoveryDecision.holdManual(PaymentReviewReason.UNKNOWN_PG_STATUS);
             }
             case APPROVED -> {
                 // 승인 상태만 아래의 주문·금액·통화·좌석 검증을 계속한다.
@@ -48,7 +49,7 @@ final class RecoveryPolicy {
         }
 
         if (!snapshot.orderId().equals(lookup.orderId())) {
-            return RecoveryDecision.holdManual();
+            return RecoveryDecision.holdManual(PaymentReviewReason.ORDER_ID_MISMATCH);
         }
 
         boolean amountMatch = snapshot.expectedAmount().equals(lookup.totalAmount());
