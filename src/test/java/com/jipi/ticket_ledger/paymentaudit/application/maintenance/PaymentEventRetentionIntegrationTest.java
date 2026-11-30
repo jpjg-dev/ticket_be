@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.annotation.DirtiesContext;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -31,7 +30,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
         "spring.jpa.show-sql=false",
         "logging.level.org.hibernate.SQL=OFF"
 })
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PaymentEventRetentionIntegrationTest extends PostgresTestContainerSupport {
 
     private static final Instant NOW = Instant.parse("2026-08-25T00:00:00Z");

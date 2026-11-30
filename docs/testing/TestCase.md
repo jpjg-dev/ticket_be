@@ -297,4 +297,10 @@
 - PG 호출 전후로 나뉜 트랜잭션에서도 `Seat`, `Reservation`, `Payment` 상태가 같은 결과로 수렴하는지 확인합니다.
 - 만료, 이탈, 취소 같은 예외 상황에서도 상태 불일치가 없도록 검증합니다.
 
-테스트 프로필에서는 운영 스케줄러를 자동 실행하지 않습니다. 각 스케줄러 테스트는 대상 메서드를 직접 호출해 검증하며, Testcontainers 종료 후 캐시된 Spring 컨텍스트가 종료된 DB나 Redis를 계속 조회하지 않도록 격리합니다.
+테스트 프로필에서는 운영 스케줄러를 자동 실행하지 않습니다. 각 스케줄러 테스트는 대상 메서드를 직접 호출해 검증합니다.
+
+Testcontainers(Postgres·Kafka·Redis)는 `support/*TestContainerSupport`의 static 초기화로 **JVM당 한 번** 띄우고 Ryuk가 JVM 종료 시 정리합니다. 실행 간 재사용(`testcontainers.reuse.enable`)은 쓰지 않아 매 실행은 새 컨테이너로 시작합니다. 컨테이너가 살아 있으므로 Spring 컨텍스트 캐시가 클래스 간에 공유됩니다.
+
+- **클래스 간 격리**: `TestDatabaseResetListener`가 클래스 시작마다 `flyway_schema_history`를 뺀 테이블을 `TRUNCATE ... RESTART IDENTITY CASCADE`하고, 마이그레이션 시드(V11 `queue_feature_flags`)를 복원한 뒤 `DataInitializer`를 다시 실행하며 Redis를 `FLUSHALL`합니다. 이전의 "클래스마다 새 DB + 시작 시 데모 데이터" 상태를 그대로 재현합니다.
+- **Kafka**: 브로커를 공유하므로 Kafka 통합 테스트는 토픽·DLT·컨슈머 그룹을 클래스 전용 이름으로 둡니다. relay·consumer를 켠 컨텍스트는 백그라운드로 계속 돌기 때문에 `@DirtiesContext(AFTER_CLASS)`로 클래스 종료 시 닫습니다.
+- 여러 컨텍스트의 Hikari 풀이 동시에 살아 있으므로 테스트 Postgres는 `max_connections=500`으로 띄웁니다.
