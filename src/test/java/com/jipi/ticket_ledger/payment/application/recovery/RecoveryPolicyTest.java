@@ -2,6 +2,7 @@ package com.jipi.ticket_ledger.payment.application.recovery;
 
 import com.jipi.ticket_ledger.event.domain.Event;
 import com.jipi.ticket_ledger.event.domain.Schedule;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.infrastructure.TossPaymentLookupResponse;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
@@ -105,6 +106,33 @@ class RecoveryPolicyTest {
 
         assertEquals(RecoveryAction.REFUND_THEN_FAIL, decision.action());
         assertEquals("PG_DATA_MISMATCH", decision.refundReason());
+    }
+
+    @Test
+    @DisplayName("decide: 알 수 없는 PG 상태 HOLD_MANUAL 은 UNKNOWN_PG_STATUS 사유를 싣는다")
+    void unknownStatusCarriesReviewReason() {
+        RecoveryDecision decision = RecoveryPolicy.decide(snapshot(true), lookup("NEW_UNKNOWN_STATUS", "order-1", 11000, "KRW"));
+
+        assertEquals(RecoveryAction.HOLD_MANUAL, decision.action());
+        assertEquals(PaymentReviewReason.UNKNOWN_PG_STATUS, decision.reviewReason());
+    }
+
+    @Test
+    @DisplayName("decide: DONE + orderId 불일치 HOLD_MANUAL 은 ORDER_ID_MISMATCH 사유를 싣는다")
+    void orderIdMismatchCarriesReviewReason() {
+        RecoveryDecision decision = RecoveryPolicy.decide(snapshot(true), lookup("DONE", "other-order", 11000, "KRW"));
+
+        assertEquals(RecoveryAction.HOLD_MANUAL, decision.action());
+        assertEquals(PaymentReviewReason.ORDER_ID_MISMATCH, decision.reviewReason());
+    }
+
+    @Test
+    @DisplayName("decide: 자동 결정(APPROVE/FAIL/RETRY/REFUND)은 수동 확인 사유가 없다")
+    void automaticDecisionsHaveNoReviewReason() {
+        assertNull(RecoveryPolicy.decide(snapshot(true), lookup("DONE", "order-1", 11000, "KRW")).reviewReason());
+        assertNull(RecoveryPolicy.decide(snapshot(true), lookup("ABORTED", "order-1", 11000, "KRW")).reviewReason());
+        assertNull(RecoveryPolicy.decide(snapshot(true), lookup("IN_PROGRESS", "order-1", 11000, "KRW")).reviewReason());
+        assertNull(RecoveryPolicy.decide(snapshot(false), lookup("DONE", "order-1", 11000, "KRW")).reviewReason());
     }
 
     @Test

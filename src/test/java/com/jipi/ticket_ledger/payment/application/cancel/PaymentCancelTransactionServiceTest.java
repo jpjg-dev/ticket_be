@@ -8,6 +8,7 @@ import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEvent;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentEventOutbox;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
@@ -249,7 +250,7 @@ class PaymentCancelTransactionServiceTest {
 
         transactionService.applyDecision(
                 PAYMENT_ID,
-                CancelDecision.holdManual(),
+                CancelDecision.holdManual(PaymentReviewReason.PG_RESPONSE_MISMATCH),
                 PaymentEventSource.NORMAL
         );
 
