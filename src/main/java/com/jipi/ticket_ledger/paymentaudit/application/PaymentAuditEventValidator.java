@@ -7,7 +7,7 @@ import java.util.Set;
 public final class PaymentAuditEventValidator {
 
     private static final Set<String> EVENT_TYPES = Set.of("PaymentApproved", "PaymentCanceled");
-    private static final Set<String> SOURCES = Set.of("NORMAL", "RECOVERY");
+    private static final Set<String> SOURCES = Set.of("NORMAL", "RECOVERY", "MANUAL");
 
     private PaymentAuditEventValidator() {
     }
