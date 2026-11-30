@@ -25,10 +25,17 @@ import static org.mockito.Mockito.when;
         "payment.outbox.relay.enabled=true",
         "payment.audit.consumer.enabled=true",
         "payment.audit.consumer.group-id=ticketledger-payment-audit-db-retry-test",
-        "payment.audit.consumer.database-retry-delay=100ms"
+        "payment.audit.consumer.database-retry-delay=100ms",
+        // 싱글턴 Kafka 공유: 토픽·DLT 를 클래스 전용으로 둬 다른 클래스 레코드를 읽지 않게 한다.
+        "payment.outbox.relay.topic=" + PaymentAuditKafkaDatabaseRetryIntegrationTest.TOPIC,
+        "payment.audit.consumer.topic=" + PaymentAuditKafkaDatabaseRetryIntegrationTest.TOPIC,
+        "payment.audit.consumer.dlt-topic=it-audit-db-retry-dlt"
 })
+// relay·consumer 가 켜진 컨텍스트를 캐시에 남기면 다른 클래스 실행 중에도 계속 돌므로 클래스 종료 시 닫는다.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PaymentAuditKafkaDatabaseRetryIntegrationTest extends KafkaPostgresTestContainerSupport {
+
+    static final String TOPIC = "it-audit-db-retry-payment-events";
 
     @Autowired
     private KafkaTemplate<String, String> kafkaTemplate;
@@ -44,7 +51,7 @@ class PaymentAuditKafkaDatabaseRetryIntegrationTest extends KafkaPostgresTestCon
                 .thenThrow(new DataAccessResourceFailureException("database unavailable"))
                 .thenReturn(PaymentAuditConsumeResult.processed("PaymentApproved"));
 
-        kafkaTemplate.send("ticketledger-payment-events", "1", payload).get(10, TimeUnit.SECONDS);
+        kafkaTemplate.send(TOPIC, "1", payload).get(10, TimeUnit.SECONDS);
 
         verify(transactionService, timeout(15000).times(2))
                 .consume(eq("1"), eq(payload), any());

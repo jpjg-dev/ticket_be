@@ -42,8 +42,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "payment.outbox.relay.enabled=true",
         "payment.outbox.relay.send-timeout=500ms",
         "payment.outbox.relay.retry-initial-delay=100ms",
-        "payment.outbox.relay.retry-max-delay=1s"
+        "payment.outbox.relay.retry-max-delay=1s",
+        // 싱글턴 Kafka 를 공유하므로 다른 클래스가 남긴 레코드와 섞이지 않게 토픽을 클래스 전용으로 둔다.
+        "payment.outbox.relay.topic=it-outbox-kafka-payment-events",
+        "payment.audit.consumer.topic=it-outbox-kafka-payment-events"
 })
+// relay 가 켜진 컨텍스트를 캐시에 남기면 다른 클래스의 Outbox 행을 발행하므로 클래스 종료 시 닫는다.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PaymentOutboxKafkaIntegrationTest extends KafkaPostgresTestContainerSupport {
 

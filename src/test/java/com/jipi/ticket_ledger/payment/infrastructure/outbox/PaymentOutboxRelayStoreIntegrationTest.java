@@ -15,7 +15,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Instant;
@@ -38,7 +37,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "spring.jpa.show-sql=false",
         "logging.level.org.hibernate.SQL=OFF"
 })
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PaymentOutboxRelayStoreIntegrationTest extends PostgresTestContainerSupport {
 
     private static final Instant NOW = Instant.parse("2026-08-23T00:00:00Z");

@@ -27,10 +27,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "logging.level.org.hibernate.SQL=OFF",
         "app.scheduling.enabled=false",
         "payment.outbox.relay.enabled=true",
-        "payment.audit.consumer.enabled=true"
+        "payment.audit.consumer.enabled=true",
+        // 싱글턴 Kafka 공유: 토픽·DLT·컨슈머 그룹을 클래스 전용으로 둬 다른 클래스 레코드를 읽지 않게 한다.
+        "payment.outbox.relay.topic=" + PaymentAuditKafkaConsumerIntegrationTest.TOPIC,
+        "payment.audit.consumer.topic=" + PaymentAuditKafkaConsumerIntegrationTest.TOPIC,
+        "payment.audit.consumer.dlt-topic=" + PaymentAuditKafkaConsumerIntegrationTest.DLT_TOPIC,
+        "payment.audit.consumer.group-id=it-audit-consumer"
 })
+// relay·consumer 가 켜진 컨텍스트를 캐시에 남기면 다른 클래스 실행 중에도 계속 돌므로 클래스 종료 시 닫는다.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PaymentAuditKafkaConsumerIntegrationTest extends KafkaPostgresTestContainerSupport {
+
+    static final String TOPIC = "it-audit-consumer-payment-events";
+    static final String DLT_TOPIC = "it-audit-consumer-dlt";
 
     @Autowired
     private KafkaTemplate<String, String> kafkaTemplate;
@@ -46,8 +55,8 @@ class PaymentAuditKafkaConsumerIntegrationTest extends KafkaPostgresTestContaine
 
     @Test
     void poisonMovesToDltAndFollowingRecordsAreProcessedIdempotently() throws Exception {
-        String topic = "ticketledger-payment-events";
-        String dltTopic = "ticketledger-payment-audit-dlt";
+        String topic = TOPIC;
+        String dltTopic = DLT_TOPIC;
         UUID approvedEventId = UUID.randomUUID();
         UUID canceledEventId = UUID.randomUUID();
         String approved = payload(approvedEventId, "PaymentApproved");
