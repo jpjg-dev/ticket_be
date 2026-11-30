@@ -28,7 +28,7 @@ PG(외부) 승인 = 돈 빠짐 / 취소 = 돈 돌아감   ──┐
 
 confirm 진입 시 `READY -> CONFIRMING`을, 취소 진입 시 `APPROVED -> CANCELING`을 각각 **PG 호출 전에 먼저 커밋**합니다. PG 호출 이후 커밋 실패나 크래시가 나도 결제는 회색지대 상태에 남아, "승인/취소를 시도했지만 확정되지 못한" 결제를 식별할 수 있습니다. 이 `CONFIRMING`/`CANCELING` row가 복구 대상입니다.
 
-`CANCELING`을 한 번 통과한 결제는 어떤 경로로도 `APPROVED`로 되돌아가지 않습니다(**REVERT 없음**). 사용자의 취소 의도를 보존하기 위해 탈출구를 `CANCELED`(또는 수동 검토용 `CANCELING` 유지)로만 좁혔습니다.
+`CANCELING`을 한 번 통과한 결제는 어떤 경로로도 `APPROVED`로 되돌아가지 않습니다(**REVERT 없음**). 사용자의 취소 의도를 보존하기 위해 탈출구를 `CANCELED`(또는 판단 불가 시 `CANCEL_REVIEW` 격리)로만 좁혔습니다.
 
 ## 공통 위상 — 3단계 (mark → PG → apply)
 
@@ -119,10 +119,10 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
 | `DONE` | `orderId`+금액+통화 일치 | 유효(`HELD`) | `APPROVE`: `CONFIRMING -> APPROVED` (내정립) |
 | `DONE` | `orderId`+금액+통화 일치 | 소실(만료·재판매) | `REFUND_THEN_FAIL(SEAT_UNAVAILABLE)`: 환불 → `CONFIRMING -> FAILED` + 좌석 release |
 | `DONE` | `orderId` 일치, 금액/통화 불일치 | - | `REFUND_THEN_FAIL(PG_DATA_MISMATCH)`: 환불 → `CONFIRMING -> FAILED` + `log.error` |
-| `DONE` | `orderId` 불일치 | - | `HOLD_MANUAL`: 자동 처리 안 함 + `log.error`, 보류(수동 검토) |
+| `DONE` | `orderId` 불일치 | - | `HOLD_MANUAL(ORDER_ID_MISMATCH)`: 락 + 재확인 후 `CONFIRMING -> CONFIRM_REVIEW` 격리, PG 재조회 중단 |
 | `READY` / `IN_PROGRESS` / `WAITING_FOR_DEPOSIT` | - | - | `RETRY_LATER`: `CONFIRMING` 유지 후 다음 주기 재조회 |
 | `ABORTED` / `EXPIRED` / `CANCELED` | - | - | `FAIL`: `CONFIRMING -> FAILED` + 좌석 release |
-| 알 수 없는 상태 | - | - | `HOLD_MANUAL`: 자동 상태 변경 없이 운영 확인 |
+| 알 수 없는 상태 | - | - | `HOLD_MANUAL(UNKNOWN_PG_STATUS)`: 동일하게 `CONFIRM_REVIEW` 격리 |
 | 불명(PG 미응답) | - | - | 보류, 다음 주기 |
 
 **cancel — `PaymentCancelPolicy.decide`**
@@ -130,17 +130,17 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
 | PG 조회 | 필드 일치 | 액션 |
 | --- | --- | --- |
 | 취소됨 | `paymentKey`+원결제 금액+통화 일치, `balanceAmount=0` | `FINALIZE`: `CANCELING -> CANCELED` + 좌석 release |
-| `PARTIAL_CANCELED` | 취소 가능 잔액 존재 | `HOLD_MANUAL`: 무쓰기, `CANCELING`/`BOOKED` 유지 |
-| 취소됨 | 응답값 불일치 또는 잔액 불명 | `HOLD_MANUAL`: 무쓰기, `CANCELING` 유지 |
+| `PARTIAL_CANCELED` | 취소 가능 잔액 존재 | `HOLD_MANUAL(REFUND_NOT_CONFIRMED)`: `CANCELING -> CANCEL_REVIEW`, `BOOKED` 유지 |
+| 취소됨 | 응답값 불일치 또는 잔액 불명 | `HOLD_MANUAL(PG_RESPONSE_MISMATCH 또는 REFUND_NOT_CONFIRMED)`: `CANCEL_REVIEW` |
 | 승인(`DONE`, 아직 취소 안 먹음) | `paymentKey`+원결제 금액+통화 일치 | `CANCEL_AGAIN`: 같은 멱등키로 재취소, `CANCELING` 유지 |
-| 승인 | 응답값 불일치 | `HOLD_MANUAL` |
-| 그 외 status | - | `HOLD_MANUAL` |
+| 승인 | 응답값 불일치 | `HOLD_MANUAL(PG_RESPONSE_MISMATCH)`: `CANCEL_REVIEW` |
+| 그 외 status | - | `HOLD_MANUAL(UNKNOWN_PG_STATUS)`: `CANCEL_REVIEW` |
 
 - 만료로 좌석이 풀린 경우 무리하게 재확정하지 않고 환불합니다. 환불 호출 자체가 실패하면 다음 주기에 재시도합니다(멱등 cancel).
 - **금액/통화 불일치**는 대개 우리 계산/파싱 문제입니다. 조회는 `orderId`로 하므로 응답 row는 우리 결제건이 확실하고, 고객이 낸 금액 그대로 환불(`PG_DATA_MISMATCH`)하면 고객 피해가 없습니다. 단, 가격 버그를 은폐하지 않도록 기대값 vs PG값을 `log.error`로 남깁니다.
-- **`orderId` 불일치**는 우리 결제건 여부 자체가 의심스러워(다른 주문 환불 위험) 자동 환불/실패를 하지 않고 알림 후 보류합니다. `orderId`로 조회하는 한 현실적으로 거의 발생하지 않는 방어 분기입니다.
-- **`REVERT` 없음**: cancel 결정에는 `CANCELING -> APPROVED` 복귀가 없습니다. 탈출구는 `FINALIZE`(→`CANCELED`) 또는 `HOLD_MANUAL`/`CANCEL_AGAIN`(→`CANCELING` 유지)뿐입니다.
-- **전액 취소 확정 기준**: 본 시스템은 부분 취소를 제공하지 않습니다. PG 상태가 `CANCELED` 또는 `PARTIAL_CANCELED`여도 `paymentKey`·원결제 금액·통화가 일치하고 `balanceAmount=0`인 경우에만 전액 환불로 확정합니다. 잔액이 남거나 불명확하면 `CANCELING`/`BOOKED`를 유지합니다(트레이드오프 4).
+- **`orderId` 불일치**는 우리 결제건 여부 자체가 의심스러워(다른 주문 환불 위험) 자동 환불/실패를 하지 않고 `CONFIRM_REVIEW`로 격리한 뒤 알립니다. `orderId`로 조회하는 한 현실적으로 거의 발생하지 않는 방어 분기입니다.
+- **`REVERT` 없음**: cancel 결정에는 `CANCELING -> APPROVED` 복귀가 없습니다. 탈출구는 `FINALIZE`(→`CANCELED`), `HOLD_MANUAL`(→`CANCEL_REVIEW` 격리), `CANCEL_AGAIN`(→`CANCELING` 유지)뿐입니다.
+- **전액 취소 확정 기준**: 본 시스템은 부분 취소를 제공하지 않습니다. PG 상태가 `CANCELED` 또는 `PARTIAL_CANCELED`여도 `paymentKey`·원결제 금액·통화가 일치하고 `balanceAmount=0`인 경우에만 전액 환불로 확정합니다. 잔액이 남거나 불명확하면 `CANCEL_REVIEW`로 격리하고 `BOOKED`를 유지합니다(트레이드오프 4).
 
 ### 5. 주기
 
@@ -172,6 +172,7 @@ reservation.expire-scheduler.batch-size
 
 - **만료 스케줄러는 결제가 `CONFIRMING`/`CANCELING`인 예약의 좌석을 풀지 않습니다.**
   - `CONFIRMING`: 예매는 `PENDING`이지만 만료 후보 쿼리가 `CONFIRMING` 결제가 걸린 그룹을 제외합니다(`not exists`). 후보에 포함한 뒤 건너뛰면 그런 그룹이 매 주기 페이지 앞자리를 차지해, batch-size 이상 쌓일 때(PG 장애, 수동 보류) 다른 만료 그룹이 처리되지 못하기 때문입니다.
+  - `CONFIRM_REVIEW`: 예매는 `PENDING`이지만 `CONFIRMING`과 같은 `not exists` 조건과 만료 트랜잭션 가드로 제외합니다. **안전 핵심** — 빠지면 판단 불가 건의 `HELD` 좌석이 풀려 이중 판매가 생깁니다. `CANCEL_REVIEW`는 그룹이 `CONFIRMED`라 자연 면제됩니다.
   - `CANCELING`: 예매가 `CONFIRMED`라 `PENDING` 조건에 걸리지 않아 자연히 면제됩니다. 좌석이 `BOOKED`로 유효하므로 오래 남아도 이중 판매·돈 손실이 없습니다.
 - 생애주기 분리: 만료는 결제가 `CONFIRMING`이 아닌(결제 없음, `READY`, 만료 전 실패로 남은 `FAILED`) `PENDING` 예약을, 보정은 `CONFIRMING`/`CANCELING`을 처음부터 끝까지 다룹니다. 보정이 실패로 끝나면 그룹 만료와 좌석 해제도 보정이 직접 수행합니다.
 - 후보 조회 직후 결제가 `CONFIRMING`으로 바뀌는 경합은 만료 트랜잭션이 막습니다. 락 순서 일관(`Payment` 먼저) + 상태 재확인으로 `CONFIRMING`이면 건너뛰므로 데드락·중복 처리도 없습니다. 후보 쿼리 필터는 처리 효율, 트랜잭션 안 재확인은 정합성을 담당합니다.
@@ -186,9 +187,9 @@ confirm/cancel 두 회색지대를 대칭 이름으로 노출하는 얇은 래�
 
 | 메트릭 | 태그 | 의미 |
 | --- | --- | --- |
-| `payment_gray_zone_recovery_total` | `operation`=confirm\|cancel, `outcome` | 보정 결과(approved/canceled/held_manual/…) |
+| `payment_gray_zone_recovery_total` | `operation`=confirm\|cancel, `outcome` | 보정 결과(approved/canceled/held_manual/…). `held_manual`은 격리 전이 시 건당 1회(동기 취소 경로는 미기록) |
 | `payment_gray_zone_pg_failure_total` | `operation`, `call`=lookup\|cancel | 외부 PG 호출 실패 |
-| `payment_gray_zone_backlog` | `status`=confirming\|canceling | 회색지대 잔량 |
+| `payment_gray_zone_backlog` | `status`=confirming\|canceling\|confirm_review\|cancel_review | 회색지대 잔량과 수동 확인 대기 건수 |
 | `payment_gray_zone_oldest_age_seconds` | `status`=confirming\|canceling | 가장 오래 머문 결제의 체류 시간(초). 대상이 없으면 0 |
 
 ### 장기 체류 알림과 수동 확인 절차
@@ -197,21 +198,23 @@ Prometheus rule(`ticket_infra/monitoring/prometheus/rules/payment-gray-zone.yml`
 
 | 알림 | 조건 | 의미 |
 | --- | --- | --- |
-| `PaymentGrayZoneHoldManualDetected` (critical) | 최근 10분 `held_manual` 결과 증가 | 보정이 자동 결정을 못 했습니다(`orderId` 불일치, 알 수 없는 PG 상태). 좌석이 `HELD`로 묶여 있습니다. |
-| `PaymentGrayZoneOldestExceeded` (warning) | 최장 체류 10분 초과가 5분 지속 | 정상 승인은 수 초, 회색지대도 grace(1분) + 보정 주기(1분) 안에 수렴하므로 보정이 진행되지 못하는 상태입니다. |
+| `PaymentGrayZoneHoldManualDetected` (critical) | `payment_gray_zone_backlog{status=~".*_review"} > 0` | 보정이 자동 결정을 못 해 결제를 `CONFIRM_REVIEW`(좌석 `HELD`) 또는 `CANCEL_REVIEW`(좌석 `BOOKED`)로 격리했습니다. 관리자가 종결할 때까지 유지됩니다. |
+| `PaymentGrayZoneOldestExceeded` (warning) | 최장 체류 10분 초과가 5분 지속 | `CONFIRMING`/`CANCELING`이 grace(1분) + 보정 주기(1분) 안에 수렴하지 못하는 상태입니다. REVIEW 격리 건은 포함하지 않습니다. |
+
+격리는 `increase()`가 아니라 현재 건수로 알립니다. 격리된 건은 자동 보정에서 빠져 같은 결과가 반복되지 않으므로, 처리될 때까지 남는 건수가 정확한 신호입니다.
 
 수동 확인 절차:
 
-1. 보정 로그(`requires manual review`)에서 `paymentId`, `orderId`, PG `orderId`·상태를 확인합니다. `paymentKey`는 마스킹되어 있습니다.
-2. 체류 알림이면 먼저 PG 조회 Circuit Breaker 상태와 PG 장애 여부를 확인합니다. PG가 복구되면 다음 보정 주기에 자동 수렴하므로 상태를 직접 바꾸지 않습니다.
-3. 수동 보류이면 PG 관리 화면에서 실제 결제 상태를 확인합니다. 자동 수렴 여부는 operation마다 다릅니다.
-   - `confirm`(`CONFIRMING`): PG 상태가 알 수 없는 상태에서 벗어나고 `orderId`가 일치하면 다음 주기가 처리합니다(처리 중이면 재조회, 실패·취소면 실패 정리, 승인이면 확정 또는 환불 후 실패). `orderId` 불일치는 계속 보류됩니다.
-   - `cancel`(`CANCELING`): PG가 아직 승인 상태면 같은 멱등키로 재취소하고, 전액 취소이면서 결제 정보가 일치하면 `CANCELED`로 확정합니다. PG `FAILED`, 부분 취소(잔액 남음), `paymentKey`·금액·통화 불일치는 자동으로 풀리지 않으므로 4번으로 갑니다.
-4. 자동으로 풀리지 않는 건은 PG 측 조치를 먼저 확정한 뒤, 도메인 메서드의 전이 의미와 같은 목표 상태로 한 트랜잭션에서 정리합니다. 처리 내역은 운영 기록으로 남깁니다.
-   - `CONFIRMING` 보류: PG 환불 확인 후 결제 `FAILED`, 예매 그룹·예약 `EXPIRED`, 좌석 `HELD -> AVAILABLE`(`Payment.fail`, `ReservationGroup.expire`, `Seat.release` 의미).
-   - `CANCELING` 보류: PG 전액 취소 확인 후 결제 `CANCELED`, 예매 그룹·예약 `CANCELED`, 좌석 `BOOKED -> AVAILABLE`(`Payment.cancel`, 예약 취소, `Seat.releaseBooked` 의미). 그룹이 `CONFIRMED`이므로 `FAILED`/`EXPIRED` 전이는 도메인이 허용하지 않습니다.
+1. `GET /api/v1/admin/payments/reviews`(ROLE_ADMIN)로 대상(`paymentId`, `orderId`, `status`, `reviewReason`, 진입 시각, VAT 포함 `amount`)을 확인합니다. 보정 로그(`requires manual review`, `HOLD_MANUAL_CANCEL_REVIEW`)에 PG 쪽 orderId·상태가 남습니다. `paymentKey`는 마스킹되어 있습니다.
+2. 체류 알림(`OldestExceeded`)이면 먼저 PG 조회 Circuit Breaker 상태와 PG 장애 여부를 확인합니다. PG가 복구되면 다음 보정 주기에 자동 수렴하므로 상태를 직접 바꾸지 않습니다.
+3. 격리 건은 토스 콘솔에서 실제 결제 상태를 확인하고, 필요한 PG 조치(환불 등)를 **먼저** 콘솔에서 끝냅니다. 종결 API는 PG를 호출하지 않습니다.
+4. `POST /api/v1/admin/payments/{paymentId}/resolve` body `{"reason": "1~200자"}`로 종결합니다. 한 트랜잭션에서 결제 비관적 락 → 상태 재확인 → 도메인 전이 → 예약/좌석 반영 → 감사 행(`payment_manual_resolution_audit`) 기록을 수행합니다.
+   - `CONFIRM_REVIEW` → 결제 `FAILED`, 예매 그룹·예약 `EXPIRED`, 좌석 `HELD -> AVAILABLE`(`failFromReview`, `expireReservations`). 이벤트 없음(자동 FAIL 경로와 동일).
+   - `CANCEL_REVIEW` → 결제 `CANCELED`, 예매 그룹·예약 `CANCELED`, 좌석 `BOOKED -> AVAILABLE`(`cancelFromReview`, `Seat.releaseBooked`) + `PaymentCanceled(source=MANUAL)` Outbox.
+   - 응답: 결제 없음 404, REVIEW 아님(이미 처리 포함) 409, 사유 누락/200자 초과 400, 관리자 아님 403.
+5. 감사 기록은 `payment_id, from_status, to_status, review_reason, admin_user_id, reason, resolved_at`이며 `(payment_id, resolved_at)` 인덱스로 조회합니다.
 
-현재 수동 정리용 관리자 API가 없어 4번은 위 목표 상태를 직접 적용하는 절차입니다. 반복되면 도메인 메서드를 그대로 호출하는 관리자 조치 API를 후속으로 검토합니다.
+관리자 수동 승인(`REVIEW -> APPROVED`), API에서 PG 환불 호출, REVIEW를 자동 보정 대상으로 되돌리는 기능은 두지 않습니다.
 
 지표 갱신이 실패하면 스케줄러가 예외를 삼키고 게이지는 마지막 값을 유지합니다(backlog와 같은 동작). 스케줄러 정지나 DB 장애 시 체류 알림이 오래된 값으로 계속 울리거나 침묵할 수 있으므로, 알림을 볼 때 스케줄러 로그도 함께 확인합니다.
 
@@ -233,14 +236,16 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS confirming_at timestamp NULL;  -- 
 ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- V10
 ```
 
-`confirming_at`/`canceling_at`은 각각 회색지대 진입 시각으로 grace 판정에 씁니다.
+`confirming_at`/`canceling_at`은 각각 회색지대 진입 시각으로 grace 판정에 씁니다. `confirming_at`은 V4에서 `timestamptz`로 바뀌었고 `canceling_at`은 `timestamp`로 남아 있어, 두 컬럼을 한 SQL 식(CASE 등)에서 섞어 비교·정렬하지 않습니다. 수동 확인 목록은 상태별로 따로 정렬해 읽은 뒤 `Instant`로 합칩니다.
+
+`V19__add_payment_manual_review.sql`은 상태 CHECK에 `CONFIRM_REVIEW`/`CANCEL_REVIEW`를 추가하고, `review_reason VARCHAR(30)`과 사유 CHECK, 감사 테이블 `payment_manual_resolution_audit`과 `(payment_id, resolved_at)` 인덱스를 만들며, `payment_event_audit.source` CHECK에 `MANUAL`을 추가합니다.
 
 ## 반영된 코드
 
 | 영역 | 파일 |
 | --- | --- |
 | 상태/도메인 가드 | `Payment`(`startCanceling`/`cancel` 가드 CANCELING→CANCELED), `PaymentStatus` |
-| 마이그레이션 | `V3__add_payment_confirming_state.sql`, `V10__add_payment_canceling_state.sql` |
+| 마이그레이션 | `V3__add_payment_confirming_state.sql`, `V10__add_payment_canceling_state.sql`, `V19__add_payment_manual_review.sql` |
 | 동기 승인 오케스트레이션 | `PaymentConfirmService` |
 | confirm 트랜잭션 경계 | `PaymentConfirmTransactionService` |
 | PG 승인 응답 검증 | `PaymentPgApprovalValidator` |
@@ -253,19 +258,20 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 | 메트릭 | `PaymentRecoveryMetrics` |
 | PG 장애 차단 | `PaymentGatewayCircuitState`, `Resilience4jPaymentGatewayCircuitState`, `PaymentGatewayCircuitBreakers` |
 | 취소 응답 DTO | `CancelPaymentResponse(paymentId, paymentStatus)` |
+| 수동 확인 조회·종결 | `payment.application.review.PaymentReviewAdminService`, `AdminPaymentReviewController`, `JdbcPaymentManualResolutionAuditStore` |
 
 ## 남은 리팩토링 후보
 
 | 후보 | 이유 |
 | --- | --- |
-| 수동 정리용 관리자 API | 수동 보류 건은 지표·알림으로 발견하지만 정리는 수동 절차입니다. 반복되면 도메인 메서드를 쓰는 관리자 조치 API를 검토합니다. |
-| 인덱스 후보 | `payments(status, confirming_at)` / `(status, canceling_at)`가 없어 주기당 status 기준 조회가 6회(stale 2 + count 2 + 최장 체류 2) 발생합니다. 저볼륨에선 무해하지만, 볼륨이 커지면 부분/복합 인덱스를 검토합니다(트레이드오프 6). |
+| 인덱스 후보 | `payments(status, confirming_at)` / `(status, canceling_at)`가 없어 주기당 status 기준 조회가 8회(stale 2 + count 4 + 최장 체류 2) 발생합니다. 저볼륨에선 무해하지만, 볼륨이 커지면 부분/복합 인덱스를 검토합니다(트레이드오프 6). |
 
 > **아래 항목은 향후 분산 아키텍처에서 함께 설계합니다** (Kafka + 분산락 + 분산 트랜잭션 + 서비스/DB 분해 도입 시):
-> retry 카운터·백오프·최대 횟수, dead-letter, 알림 임계, `HOLD_MANUAL` 핫루프 차단, ShedLock(다중 인스턴스 가드), `CANCELING` 전용 워커 분리. 현재 규모에서는 중간 상태 + 단일 주기 보정으로 정합성이 보장되므로 도입하지 않습니다.
+> retry 카운터·백오프·최대 횟수, dead-letter, 알림 임계, ShedLock(다중 인스턴스 가드), `CANCELING` 전용 워커 분리. 현재 규모에서는 중간 상태 + 단일 주기 보정으로 정합성이 보장되므로 도입하지 않습니다.
 
 ### 반영됨
 
+- **수동 확인 상태 분리 + 관리자 조치 API**: `HOLD_MANUAL`을 `CONFIRM_REVIEW`/`CANCEL_REVIEW`로 격리해 매 주기 PG 재조회·재보류(핫루프)를 끊고, 운영 DB 직접 SQL 대신 도메인 메서드를 호출하는 `resolve` API와 감사 테이블로 종결합니다. 만료는 `CONFIRM_REVIEW`를 건너뜁니다.
 - **회색지대 장기 체류 관측과 알림(#76)**: 수동 보류와 장기 체류를 `log.error`에만 의존하지 않고 `payment_gray_zone_oldest_age_seconds` 지표와 Prometheus rule로 발견합니다(위 [장기 체류 알림과 수동 확인 절차](#장기-체류-알림과-수동-확인-절차)). 인덱스는 실제 backlog와 실행 계획 근거가 생길 때 추가합니다.
 - **confirm/cancel 두 회색지대 통합**: 취소도 승인과 같은 회색지대(`CANCELING`)로 다루고, 한 스케줄러 주기에서 confirm 배치 → cancel 배치 → backlog gauge를 순차 처리합니다. `Payment.cancel()` 가드를 `CANCELING -> CANCELED`로 좁혀 `APPROVED` 직행을 금지했습니다(REVERT 없음).
 - **cancel 크래시 갭(CANCELING 중간 상태) 해소**: PG 취소 성공 직후 커밋 전 크래시로 결제가 `APPROVED`로 남던 갭을, `APPROVED -> CANCELING`을 PG 호출 전에 커밋하는 방식으로 메웠습니다. 이제 취소 미확정은 `CANCELING`에 남아 보정이 `CANCELED`로 수렴합니다.
@@ -284,7 +290,7 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 1. **(수용) confirm 보정 APPROVE 결정 + apply 시점 좌석 유실 → 환불 최대 1주기(~60s) 지연.** 예전엔 같은 트랜잭션에서 즉시 환불했습니다. 근거: 돈은 PG가 보관하고, 좌석은 `CONFIRMING`이라 만료가 skip되어 이중 판매가 없습니다. 다음 주기에 `REFUND_THEN_FAIL`로 자가 치유합니다.
 2. **(수용) cancel 미확정(timeout/5xx/불일치) → 예외 대신 `200` + `CANCELING` 유지.** 스케줄러가 `CANCELED`로 수렴시킵니다. `markCanceling`을 통과한 뒤에는 `APPROVED`로 복귀하지 않아 사용자의 취소 의도가 보존됩니다. 사전 검사(소유자/상태/`paymentKey`) 실패만 예외를 던집니다.
 3. **멱등키 배타성 불변식**: 한 결제는 CONFIRMING 계열(→환불→`FAILED`) 또는 APPROVED 계열(→취소→`CANCELED`) 중 하나만 타므로, `cancel:{id}`를 공유해도 충돌이 없습니다. 재취소 경로들끼리는 **반드시 동일 키**여야 동시 요청 레이스가 방어됩니다 — 키 프리픽스를 분리하면 안 됩니다.
-4. **전액 취소 확정 기준**: PG 응답의 원결제 금액과 취소 가능 잔액을 검증합니다. `balanceAmount=0`인 전액 환불만 내부 취소로 확정하고, 잔액이 남으면 `CANCELING`/`BOOKED`를 유지해 좌석을 잘못 재판매하지 않습니다.
+4. **전액 취소 확정 기준**: PG 응답의 원결제 금액과 취소 가능 잔액을 검증합니다. `balanceAmount=0`인 전액 환불만 내부 취소로 확정하고, 잔액이 남으면 `CANCEL_REVIEW`로 격리하고 `BOOKED`를 유지해 좌석을 잘못 재판매하지 않습니다.
 5. **gauge push 방식**: 스크레이프 시 DB 조회가 없다는 장점 대신, 스케줄러가 지속 실패하면 gauge가 stale해지는 단점이 있습니다(배치와 독립 격리로 완화).
 6. **인덱스 부재**: `payments(status, confirming_at)`/`(status, canceling_at)`가 없어 주기당 status 기준 조회 4회(stale 2 + count 2)가 풀스캔에 가깝습니다. 저볼륨에선 무해하나 볼륨 증가 시 부분/복합 인덱스를 검토합니다.
 7. **동기 취소 메트릭 미기록**: 메트릭 스코프가 "보정"이라 사용자 동기 취소는 카운터를 남기지 않습니다. 사용자 취소 볼륨은 backlog gauge로 간접 관측합니다.

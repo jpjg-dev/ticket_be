@@ -224,7 +224,7 @@ TicketLedger 백엔드는 **인기 공연 오픈 시점의 예약·결제 정합
 | --- | --- | --- |
 | `payment_gray_zone_recovery_total` | `operation`, `outcome` | 보정 시도의 결과 분포(승인 확정, 실패 정리, 환불 후 실패, 수동 보류 등) |
 | `payment_gray_zone_pg_failure_total` | `operation`, `call` | PG 조회/승인/취소 호출이 결과 불명으로 끝난 횟수 |
-| `payment_gray_zone_backlog` | `status` | 스케줄러 한 주기 기준 `CONFIRMING`/`CANCELING` 잔존 건수 |
+| `payment_gray_zone_backlog` | `status` | 스케줄러 한 주기 기준 `CONFIRMING`/`CANCELING` 잔존 건수와 수동 확인 대기(`confirm_review`/`cancel_review`) 건수. 수동 확인 알림 기준 |
 | `payment_gray_zone_oldest_age_seconds` | `status` | 가장 오래 머문 `CONFIRMING`/`CANCELING` 결제의 체류 시간(초). 장기 체류 알림 기준 |
 | `reservation_expiration_group_total` | `trigger`, `outcome` | 예약 그룹 만료 처리 결과(`expired`, `skipped`, `failed`) |
 
@@ -410,6 +410,18 @@ POST /api/v1/admin/payment-outbox/events/{eventId}/requeue
 ```
 
 자동 재시도 한도를 넘긴 Outbox 이벤트만 수동 재처리할 수 있습니다. 재처리 요청 자체도 감사 대상이므로 상태 변경과 운영자 이력을 원자적으로 저장합니다.
+
+```text
+GET  /api/v1/admin/payments/reviews
+POST /api/v1/admin/payments/{paymentId}/resolve
+-> ROLE_ADMIN 검증
+-> 결제 비관적 락 + CONFIRM_REVIEW/CANCEL_REVIEW 재확인
+-> CONFIRM_REVIEW: FAILED / EXPIRED / HELD -> AVAILABLE
+-> CANCEL_REVIEW: CANCELED / CANCELED / BOOKED -> AVAILABLE + PaymentCanceled(source=MANUAL)
+-> 관리자 ID·사유·전후 상태를 같은 트랜잭션으로 감사 기록
+```
+
+보정이 판단하지 못한 회색지대 결제는 수동 확인 상태로 격리되어 자동 보정과 만료에서 빠지고, 좌석은 잡힌 채로 남습니다. 종결 API는 PG를 호출하지 않으므로 환불이 필요하면 토스 콘솔에서 먼저 처리합니다.
 
 </details>
 
