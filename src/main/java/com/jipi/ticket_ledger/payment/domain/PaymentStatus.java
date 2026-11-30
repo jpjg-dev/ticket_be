@@ -6,11 +6,14 @@ import java.util.EnumSet;
 import java.util.Set;
 
 /**
- * 결제 상태. 각 상태는 "다음 전이를 누가 만드는가({@link Driver})" 로 반드시 하나에 분류된다.
- * 생성자 인자가 필수라 새 상태를 추가하면 분류하기 전까지 컴파일되지 않는다.
+ * 결제 상태. 각 상태는 {@link Driver} 로 반드시 하나에 분류된다(생성자 인자 필수 — 새 상태는 분류 전까지 컴파일되지 않음).
+ * <p>
+ * 분류의 용도는 두 가지뿐이다: 예약 만료가 이 결제의 그룹을 건드려도 되는지({@link #blocksReservationExpiry()}),
+ * 그리고 회색지대 조회 대상(RECOVERY_SCHEDULER·ADMIN_REVIEW, DB 의 부분 인덱스 조건과 일치 — 스키마 테스트가 확인).
+ * 상태 전이 규칙 자체는 {@link Payment} 도메인 메서드가 정한다.
  */
 public enum PaymentStatus {
-    READY(Driver.USER_REQUEST), // 준비 — 사용자 confirm 요청이 다음 전이를 만든다(만료 스케줄러가 그룹을 정리할 수 있음)
+    READY(Driver.USER_REQUEST), // 준비 — 사용자 confirm 이 진행시킨다. 미결제로 만료되면 만료 스케줄러가 FAILED 로 정리한다
     CONFIRMING(Driver.RECOVERY_SCHEDULER), // 승인 진행 중 — 동기 confirm 이 못 끝내면 보정 스케줄러가 수렴
     APPROVED(Driver.USER_REQUEST), // 승인 — 사용자 cancel 요청이 다음 전이를 만든다
     FAILED(Driver.NONE), // 실패(종결)
@@ -19,9 +22,9 @@ public enum PaymentStatus {
     CONFIRM_REVIEW(Driver.ADMIN_REVIEW), // 승인 결과 판단 불가 → 관리자 종결 대기(좌석 HELD 유지, 자동 보정 제외)
     CANCEL_REVIEW(Driver.ADMIN_REVIEW); // 취소 결과 판단 불가 → 관리자 종결 대기(좌석 BOOKED 유지, 자동 보정 제외)
 
-    /** 이 상태에서 다음 전이를 만드는 주체. 스케줄러 간 담당 경계를 이 값으로 판단한다. */
+    /** 이 상태를 소유하는 주체. 만료 스케줄러가 양보해야 하는지(보정·관리자 소유)를 이 값으로 판단한다. */
     public enum Driver {
-        /** 사용자 요청(confirm/cancel)이 다음 전이를 만든다. */
+        /** 사용자 요청(confirm/cancel)이 진행시키는 상태. 다른 스케줄러가 소유하지 않으므로 만료 정리 대상이 될 수 있다(READY). */
         USER_REQUEST,
         /** 회색지대 — 보정 스케줄러가 PG 조회로 수렴시킨다. */
         RECOVERY_SCHEDULER,
