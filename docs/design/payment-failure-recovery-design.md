@@ -244,6 +244,24 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 
 `V19__add_payment_manual_review.sql`은 상태 CHECK에 `CONFIRM_REVIEW`/`CANCEL_REVIEW`를 추가하고, `review_reason VARCHAR(30)`과 사유 CHECK, REVIEW 상태면 `review_reason NOT NULL`을 강제하는 CHECK(`payments_review_status_reason_check`), 감사 테이블 `payment_manual_resolution_audit`과 `(payment_id, resolved_at)` 인덱스를 만들며, `payment_event_audit.source` CHECK에 `MANUAL`을 추가합니다.
 
+## 회색지대 조회 인덱스 (V21)
+
+보정 스케줄러·게이지·관리자 목록은 주기마다 `payments.status` 기준 조회 9회(stale 2 + count 4 + 최장 체류 2 + 수동 확인 목록 1)를 합니다. `status` 인덱스가 없어 모두 Seq Scan이었으므로, 운영과 비슷한 분포에서 실행 계획을 재고 결정했습니다.
+
+- **측정**: Testcontainers Postgres 18, 결제 500,100건(`APPROVED` 97% · `CANCELED` 2% · `FAILED` 1%, `CONFIRMING`/`CANCELING` 각 50, REVIEW 각 10). `EXPLAIN (ANALYZE, BUFFERS)` 5회 중앙값. 재현: `PROBE_GRAY_ZONE_EXPLAIN=true ./gradlew test --tests "*GrayZoneQueryPlanProbeTest"`.
+
+| 조회 | 인덱스 없음 | 부분 인덱스 |
+| --- | ---: | ---: |
+| stale `CONFIRMING` id (batch 20) | 58.5 ms | 0.10 ms |
+| stale `CANCELING` id (batch 20) | 32.2 ms | 0.09 ms |
+| count × 4 (`CONFIRMING`/`CANCELING`/`CONFIRM_REVIEW`/`CANCEL_REVIEW`) | 28.4~29.4 ms | 0.04~0.07 ms |
+| `min(confirming_at)` / `min(canceling_at)` | 29.6 / 31.7 ms | 0.08 / 0.14 ms |
+| 수동 확인 목록 (top 100) | 35.6 ms | 0.12 ms |
+
+- **판단**: 인덱스 없이는 쿼리마다 67 MB 힙 전체를 읽어 주기당 약 300 ms의 DB 시간과 버퍼 압박이 생기고, 결제가 쌓일수록 선형으로 늘어납니다. 회색지대 행은 늘 소수라 부분 인덱스는 16 kB이고 전이 순간에만 갱신됩니다. 그래서 `V21__add_payment_gray_zone_partial_index.sql`로 `payments (status, id) WHERE status IN ('CONFIRMING','CANCELING','CONFIRM_REVIEW','CANCEL_REVIEW')`를 추가했습니다. `(status, id)`는 stale 조회의 `order by id limit n`을 인덱스 순서로 끊습니다.
+- **바인드 파라미터**: `countByStatus(:status)`를 서버측 prepared statement로 9회 실행해도 custom plan으로 Index Only Scan을 썼습니다. `force_generic_plan`(최악)에서는 인덱스 이전과 같은 병렬 Seq Scan으로 돌아갑니다(트레이드오프 6).
+- 원본 실행 계획은 비공개 노트(`docs/private/performance/`)에 남겼습니다.
+
 ## 반영된 코드
 
 | 영역 | 파일 |
@@ -266,15 +284,12 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 
 ## 남은 리팩토링 후보
 
-| 후보 | 이유 |
-| --- | --- |
-| 인덱스 후보 | `payments(status, confirming_at)` / `(status, canceling_at)`가 없어 주기당 status 기준 조회가 8회(stale 2 + count 4 + 최장 체류 2) 발생합니다. 저볼륨에선 무해하지만, 볼륨이 커지면 부분/복합 인덱스를 검토합니다(트레이드오프 6). |
-
 > **아래 항목은 향후 분산 아키텍처에서 함께 설계합니다** (Kafka + 분산락 + 분산 트랜잭션 + 서비스/DB 분해 도입 시):
 > retry 카운터·백오프·최대 횟수, dead-letter, 알림 임계, ShedLock(다중 인스턴스 가드), `CANCELING` 전용 워커 분리. 현재 규모에서는 중간 상태 + 단일 주기 보정으로 정합성이 보장되므로 도입하지 않습니다.
 
 ### 반영됨
 
+- **회색지대 부분 인덱스(V21, #76 마무리)**: 아래 [회색지대 조회 인덱스](#회색지대-조회-인덱스-v21) 참고.
 - **수동 확인 상태 분리 + 관리자 조치 API**: `HOLD_MANUAL`을 `CONFIRM_REVIEW`/`CANCEL_REVIEW`로 격리해 매 주기 PG 재조회·재보류(핫루프)를 끊고, 운영 DB 직접 SQL 대신 도메인 메서드를 호출하는 `resolve` API와 감사 테이블로 종결합니다. 만료는 `CONFIRM_REVIEW`를 건너뜁니다.
 - **회색지대 장기 체류 관측과 알림(#76)**: 수동 보류와 장기 체류를 `log.error`에만 의존하지 않고 `payment_gray_zone_oldest_age_seconds` 지표와 Prometheus rule로 발견합니다(위 [장기 체류 알림과 수동 확인 절차](#장기-체류-알림과-수동-확인-절차)). 인덱스는 실제 backlog와 실행 계획 근거가 생길 때 추가합니다.
 - **confirm/cancel 두 회색지대 통합**: 취소도 승인과 같은 회색지대(`CANCELING`)로 다루고, 한 스케줄러 주기에서 confirm 배치 → cancel 배치 → backlog gauge를 순차 처리합니다. `Payment.cancel()` 가드를 `CANCELING -> CANCELED`로 좁혀 `APPROVED` 직행을 금지했습니다(REVERT 없음).
@@ -296,7 +311,7 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 3. **멱등키 배타성 불변식**: 한 결제는 CONFIRMING 계열(→환불→`FAILED`) 또는 APPROVED 계열(→취소→`CANCELED`) 중 하나만 타므로, `cancel:{id}`를 공유해도 충돌이 없습니다. 재취소 경로들끼리는 **반드시 동일 키**여야 동시 요청 레이스가 방어됩니다 — 키 프리픽스를 분리하면 안 됩니다.
 4. **전액 취소 확정 기준**: PG 응답의 원결제 금액과 취소 가능 잔액을 검증합니다. `balanceAmount=0`인 전액 환불만 내부 취소로 확정하고, 잔액이 남으면 `CANCEL_REVIEW`로 격리하고 `BOOKED`를 유지해 좌석을 잘못 재판매하지 않습니다.
 5. **gauge push 방식**: 스크레이프 시 DB 조회가 없다는 장점 대신, 스케줄러가 지속 실패하면 gauge가 stale해지는 단점이 있습니다(배치와 독립 격리로 완화).
-6. **인덱스 부재**: `payments(status, confirming_at)`/`(status, canceling_at)`가 없어 주기당 status 기준 조회 4회(stale 2 + count 2)가 풀스캔에 가깝습니다. 저볼륨에선 무해하나 볼륨 증가 시 부분/복합 인덱스를 검토합니다.
+6. **부분 인덱스 범위**: `idx_payments_gray_zone_status`는 회색지대·REVIEW 4개 상태만 담습니다(대부분 행인 `APPROVED`/`CANCELED`/`FAILED`는 인덱스에 없어 쓰기 비용이 전이 순간에만 생김). 대신 바인드 파라미터 조회(`countByStatus(:status)`)는 custom plan일 때만 인덱스를 쓰며, generic plan으로 바뀌면 인덱스 이전과 같은 Seq Scan으로 돌아갑니다(더 나빠지지 않음). 기본 `plan_cache_mode=auto`에서 custom plan이 유지되는 것을 실측했습니다.
 7. **동기 취소 메트릭 미기록**: 메트릭 스코프가 "보정"이라 사용자 동기 취소는 카운터를 남기지 않습니다. 사용자 취소 볼륨은 backlog gauge로 간접 관측합니다.
 8. **Circuit Breaker와 보정의 역할 분리**: 회로는 장애 중 신규 외부 호출을 줄이고, 중간 상태와 보정은 이미 시작된 결제의 최종 일관성을 담당합니다. 회로가 정합성 복구를 대신하지 않습니다.
 
