@@ -1436,34 +1436,36 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("cancelPayment: PG 취소 응답 결제키가 다르면(HOLD_MANUAL) 예외 없이 CANCELING durable 로 남는다")
-    void cancelPaymentPgPaymentKeyMismatchHoldsCanceling() {
+    @DisplayName("cancelPayment: PG 취소 응답 결제키가 다르면 CANCEL_REVIEW(PG_RESPONSE_MISMATCH)로 격리하고 BOOKED 를 유지한다")
+    void cancelPaymentPgPaymentKeyMismatchMovesToCancelReview() {
         ApprovedPaymentFixture fixture = createApprovedPaymentFixture("pay-key-cancel-key-mismatch");
 
         when(paymentGateway.cancel("pay-key-cancel-key-mismatch", "사용자 요청", "KRW", "cancel:" + fixture.paymentId))
                 .thenReturn(new TossCancelResponse("different-pay-key", "CANCELED", 110000, "KRW"));
 
-        paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
+        PaymentStatus result = paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
 
-        assertPaymentHeldCanceling(fixture);
+        assertEquals(PaymentStatus.CANCEL_REVIEW, result);
+        assertPaymentHeldCancelReview(fixture, PaymentReviewReason.PG_RESPONSE_MISMATCH);
     }
 
     @Test
-    @DisplayName("cancelPayment: PG 취소 응답 통화가 다르면(HOLD_MANUAL) 예외 없이 CANCELING durable 로 남는다")
-    void cancelPaymentPgCurrencyMismatchHoldsCanceling() {
+    @DisplayName("cancelPayment: PG 취소 응답 통화가 다르면 CANCEL_REVIEW(PG_RESPONSE_MISMATCH)로 격리한다")
+    void cancelPaymentPgCurrencyMismatchMovesToCancelReview() {
         ApprovedPaymentFixture fixture = createApprovedPaymentFixture("pay-key-cancel-currency-mismatch");
 
         when(paymentGateway.cancel("pay-key-cancel-currency-mismatch", "사용자 요청", "KRW", "cancel:" + fixture.paymentId))
                 .thenReturn(new TossCancelResponse("pay-key-cancel-currency-mismatch", "CANCELED", 110000, "USD"));
 
-        paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
+        PaymentStatus result = paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
 
-        assertPaymentHeldCanceling(fixture);
+        assertEquals(PaymentStatus.CANCEL_REVIEW, result);
+        assertPaymentHeldCancelReview(fixture, PaymentReviewReason.PG_RESPONSE_MISMATCH);
     }
 
     @Test
-    @DisplayName("cancelPayment: PG 부분 취소 잔액이 남으면 CANCELING/CONFIRMED/BOOKED를 유지한다")
-    void cancelPaymentPartialCanceledKeepsBookedSeat() {
+    @DisplayName("cancelPayment: PG 부분 취소 잔액이 남으면 CANCEL_REVIEW(REFUND_NOT_CONFIRMED) / CONFIRMED / BOOKED")
+    void cancelPaymentPartialCanceledMovesToCancelReview() {
         ApprovedPaymentFixture fixture = createApprovedPaymentFixture("pay-key-partial-cancel");
 
         when(paymentGateway.cancel("pay-key-partial-cancel", "사용자 요청", "KRW", "cancel:" + fixture.paymentId))
@@ -1475,9 +1477,10 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
                         "KRW"
                 ));
 
-        paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
+        PaymentStatus result = paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
 
-        assertPaymentHeldCanceling(fixture);
+        assertEquals(PaymentStatus.CANCEL_REVIEW, result);
+        assertPaymentHeldCancelReview(fixture, PaymentReviewReason.REFUND_NOT_CONFIRMED);
     }
 
     @Test
@@ -1491,6 +1494,20 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
 
         assertPaymentHeldCanceling(fixture);
+    }
+
+    // HOLD_MANUAL 로 CANCEL_REVIEW 에 격리된 경우: 결제만 REVIEW 로 바뀌고 예매/좌석은 확정 상태를 유지한다.
+    private void assertPaymentHeldCancelReview(ApprovedPaymentFixture fixture, PaymentReviewReason reason) {
+        Payment payment = paymentRepository.findById(fixture.paymentId).orElseThrow();
+        Reservation reservation = reservationRepository.findById(fixture.fixture.firstReservationId).orElseThrow();
+        Seat seat = seatRepository.findById(fixture.fixture.seatId).orElseThrow();
+
+        assertEquals(PaymentStatus.CANCEL_REVIEW, payment.getStatus());
+        assertEquals(reason, payment.getReviewReason());
+        assertEquals(ReservationGroupStatus.CONFIRMED,
+                reservationGroupRepository.findById(fixture.fixture.reservationGroupId).orElseThrow().getStatus());
+        assertEquals(ReservationStatus.CONFIRMED, reservation.getStatus());
+        assertEquals(SeatStatus.BOOKED, seat.getStatus());
     }
 
     @Test
@@ -1615,6 +1632,36 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         assertEquals(SeatStatus.AVAILABLE, seat.getStatus());
         verify(paymentGateway)
                 .cancel("pay-key-recover-recancel", "CANCEL_RECOVERY", "KRW", "cancel:" + fixture.paymentId);
+    }
+
+    @Test
+    @DisplayName("recoverCanceling: 보정 조회가 판단 불가(결제키 불일치)면 CANCEL_REVIEW 로 격리하고 다음 주기에 PG 를 다시 조회하지 않는다")
+    void recoverCancelingHoldManualMovesToCancelReview() {
+        ApprovedPaymentFixture fixture = createApprovedPaymentFixture("pay-key-recover-review");
+
+        when(paymentGateway.cancel("pay-key-recover-review", "사용자 요청", "KRW", "cancel:" + fixture.paymentId))
+                .thenThrow(new PaymentGatewayException("timeout"));
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-recover-review"))
+                .thenThrow(new PaymentGatewayException("timeout"))
+                .thenReturn(new TossPaymentLookupResponse(
+                        "other-pay-key", "order-recover-review", "DONE", "CARD", 110000, "KRW"));
+
+        paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
+        assertEquals(PaymentStatus.CANCELING, paymentRepository.findById(fixture.paymentId).orElseThrow().getStatus());
+        backdateCancelingAt(fixture.paymentId);
+
+        int recovered = paymentRecoveryService.reconcileStaleCancelingPayments(Duration.ZERO, Integer.MAX_VALUE);
+
+        assertEquals(0, recovered);
+        assertPaymentHeldCancelReview(fixture, PaymentReviewReason.PG_RESPONSE_MISMATCH);
+        assertFalse(paymentRecoveryService.findStaleCancelingPaymentIds(Duration.ZERO, Integer.MAX_VALUE)
+                .contains(fixture.paymentId));
+        paymentRecoveryService.reconcileStaleCancelingPayments(Duration.ZERO, Integer.MAX_VALUE);
+        // 동기 폴백 1회 + 보정 1회. 격리 후에는 재조회가 없다.
+        verify(paymentGateway, times(2)).getPaymentByPaymentKey("pay-key-recover-review");
+        verify(paymentGateway, never())
+                .cancel("pay-key-recover-review", "CANCEL_RECOVERY", "KRW", "cancel:" + fixture.paymentId);
+        assertEquals(0, expirationTransactionService.expireGroup(fixture.fixture.reservationGroupId, "SCHEDULER"));
     }
 
     private void backdateCancelingAt(Long paymentId) {

@@ -259,6 +259,44 @@ class PaymentCancelTransactionServiceTest {
         assertEquals(SeatStatus.BOOKED, reservation.getSeat().getStatus());
     }
 
+    @Test
+    @DisplayName("holdForReview: 락 후 CANCELING 이면 CANCEL_REVIEW 로 전이하고 예약·좌석·Outbox 는 그대로 둔다")
+    void holdForReviewMovesCancelingToReview() {
+        Reservation reservation = approvedReservation();
+        Payment payment = approvedPayment(reservation);
+        payment.startCanceling(NOW);
+        when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
+
+        boolean held = transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.PG_RESPONSE_MISMATCH);
+
+        assertTrue(held);
+        assertEquals(PaymentStatus.CANCEL_REVIEW, payment.getStatus());
+        assertEquals(PaymentReviewReason.PG_RESPONSE_MISMATCH, payment.getReviewReason());
+        assertEquals(ReservationGroupStatus.CONFIRMED, reservation.getReservationGroup().getStatus());
+        assertEquals(ReservationStatus.CONFIRMED, reservation.getStatus());
+        assertEquals(SeatStatus.BOOKED, reservation.getSeat().getStatus());
+        verify(paymentEventOutbox, never()).append(any());
+    }
+
+    @Test
+    @DisplayName("holdForReview: 락 후 CANCELING 이 아니면 무쓰기 false")
+    void holdForReviewNoopWhenNotCanceling() {
+        Reservation reservation = approvedReservation();
+        Payment payment = approvedPayment(reservation); // APPROVED
+        when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
+
+        assertFalse(transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.PG_RESPONSE_MISMATCH));
+        assertEquals(PaymentStatus.APPROVED, payment.getStatus());
+    }
+
+    @Test
+    @DisplayName("holdForReview: 결제가 없으면 false")
+    void holdForReviewNoopWhenMissing() {
+        when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.empty());
+
+        assertFalse(transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.UNKNOWN_PG_STATUS));
+    }
+
     private Reservation approvedReservation() {
         User owner = new User("owner@test.com", "password", "소유자", LocalDateTime.now());
         ReflectionTestUtils.setField(owner, "id", OWNER_ID);

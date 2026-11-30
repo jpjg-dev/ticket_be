@@ -7,6 +7,7 @@ import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentEventOutbox;
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.global.log.PaymentLogFormatter;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
@@ -109,6 +110,25 @@ public class PaymentCancelTransactionService {
         Long reservationGroupId = payment.getReservationGroup().getId();
         Long ownerUserId = payment.getReservationGroup().getUser().getId();
         return toSnapshot(payment, reservationGroupId, ownerUserId);
+    }
+
+    /**
+     * HOLD_MANUAL 결정을 락 하에서 CANCEL_REVIEW 로 격리한다(PG 호출 없음).
+     * 락 후 여전히 CANCELING 일 때만 전이해 true, 이미 해소됐거나 없으면 무쓰기 false(멱등).
+     * 그룹 CONFIRMED·좌석 BOOKED 는 그대로 둔다 — 환불 여부를 모르므로 좌석을 재판매하지 않는다.
+     */
+    @Transactional
+    public boolean holdForReview(Long paymentId, PaymentReviewReason reason) {
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElse(null);
+        if (payment == null || payment.getStatus() != PaymentStatus.CANCELING) {
+            return false;
+        }
+        payment.holdForCancelReview(reason);
+        log.error("event={} orderId={} paymentId={} reservationGroupId={} reason={} reviewReason={} paymentKeyMasked={}",
+                LogEvents.PAYMENT_CANCEL_REJECT, payment.getOrderId(), payment.getId(),
+                payment.getReservationGroup().getId(), "HOLD_MANUAL_CANCEL_REVIEW", reason,
+                PaymentLogFormatter.maskPaymentKey(payment.getPaymentKey()));
+        return true;
     }
 
     /**

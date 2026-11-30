@@ -40,6 +40,13 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class UserApplicationServiceTest {
 
+    private static final List<com.jipi.ticket_ledger.payment.domain.PaymentStatus> MYPAGE_PAYMENT_STATUSES = List.of(
+            com.jipi.ticket_ledger.payment.domain.PaymentStatus.APPROVED,
+            com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELING,
+            com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCEL_REVIEW,
+            com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELED
+    );
+
     @Mock
     private UserRepository userRepository;
 
@@ -103,7 +110,7 @@ class UserApplicationServiceTest {
         ));
         when(paymentRepository.findByReservationGroupUserIdAndStatusIn(
                 eq(1L),
-                eq(List.of(com.jipi.ticket_ledger.payment.domain.PaymentStatus.APPROVED, com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELING, com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELED)),
+                eq(MYPAGE_PAYMENT_STATUSES),
                 eq(Sort.by(Sort.Direction.DESC, "requestedAt"))
         )).thenReturn(List.of(approvedFixture.payment(), canceledFixture.payment()));
 
@@ -145,7 +152,7 @@ class UserApplicationServiceTest {
         )).thenReturn(List.of(cancelingFixture.reservations().get(0)));
         when(paymentRepository.findByReservationGroupUserIdAndStatusIn(
                 eq(1L),
-                eq(List.of(com.jipi.ticket_ledger.payment.domain.PaymentStatus.APPROVED, com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELING, com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELED)),
+                eq(MYPAGE_PAYMENT_STATUSES),
                 eq(Sort.by(Sort.Direction.DESC, "requestedAt"))
         )).thenReturn(List.of(cancelingFixture.payment()));
 
@@ -154,6 +161,32 @@ class UserApplicationServiceTest {
         assertEquals(1, response.payments().size());
         assertEquals("CANCELING", response.payments().get(0).status());
         assertEquals(300L, response.payments().get(0).paymentId());
+    }
+
+    @Test
+    @DisplayName("getUserInfo: 취소 확인 중(CANCEL_REVIEW) 결제도 마이페이지에서 사라지지 않는다")
+    void getUserInfoExposesCancelReviewPayment() {
+        User user = createUser(1L, "user@test.com", "테스터");
+        ReservationFixture reviewFixture = createCancelingReservationFixture(user, 40L, 400L, "D-1");
+        reviewFixture.payment().holdForCancelReview(com.jipi.ticket_ledger.payment.domain.PaymentReviewReason.PG_RESPONSE_MISMATCH);
+
+        when(userRepository.existsById(1L)).thenReturn(true);
+        when(reservationRepository.findByReservationGroupUserIdAndReservationGroupStatusIn(
+                eq(1L),
+                eq(List.of(ReservationGroupStatus.CONFIRMED, ReservationGroupStatus.CANCELED)),
+                eq(Sort.by(Sort.Direction.DESC, "id"))
+        )).thenReturn(List.of(reviewFixture.reservations().get(0)));
+        when(paymentRepository.findByReservationGroupUserIdAndStatusIn(
+                eq(1L),
+                eq(MYPAGE_PAYMENT_STATUSES),
+                eq(Sort.by(Sort.Direction.DESC, "requestedAt"))
+        )).thenReturn(List.of(reviewFixture.payment()));
+
+        ResponseMyPageDTO response = myPageQueryService.getUserInfo(1L, 1L);
+
+        assertEquals(1, response.payments().size());
+        assertEquals("CANCEL_REVIEW", response.payments().get(0).status());
+        assertEquals(400L, response.payments().get(0).paymentId());
     }
 
     @Test
@@ -177,7 +210,7 @@ class UserApplicationServiceTest {
         assertThrows(IllegalStateException.class, () -> myPageQueryService.getUserInfo(2L, 1L));
         verify(paymentRepository, never()).findByReservationGroupUserIdAndStatusIn(
                 eq(2L),
-                eq(List.of(com.jipi.ticket_ledger.payment.domain.PaymentStatus.APPROVED, com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELING, com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELED)),
+                eq(MYPAGE_PAYMENT_STATUSES),
                 eq(Sort.by(Sort.Direction.DESC, "requestedAt"))
         );
     }
