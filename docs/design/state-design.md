@@ -170,7 +170,7 @@ PG 승인(돈이 빠짐)과 내부 상태 확정은 하나의 트랜잭션으로
 
 취소 요청 자체는 확정 응답을 강제하지 않습니다. 확정되지 않으면 예외 대신 `CANCELING` 상태를 반환하고, 스케줄러가 `CANCELED`로 수렴시킵니다. 다만 취소 시작 전 사전 검사(소유자 검증, 상태 검증, `paymentKey` 존재)에 실패하면 마킹 없이 예외를 던집니다.
 
-> 스키마: `payments.status`의 CHECK 제약(`payments_status_check`)은 Flyway `V3__add_payment_confirming_state.sql`에서 `CONFIRMING`을 포함하도록 재생성했습니다. `confirming_at` 컬럼도 같은 migration에서 추가했습니다. 이후 Flyway `V10__add_payment_canceling_state.sql`에서 같은 CHECK 제약에 `CANCELING`을 추가하고 `canceling_at` 컬럼을 추가했습니다.
+> 스키마: `payments.status`의 CHECK 제약(`payments_status_check`)과 회색지대 진입 시각 `confirming_at`/`canceling_at`, 수동 확인 사유 `review_reason`은 기준 스키마 `V1__init_schema.sql`의 결제 절에 정의돼 있습니다(2026-11-30 Flyway 이력 통합).
 
 ## 상태 연동 규칙
 

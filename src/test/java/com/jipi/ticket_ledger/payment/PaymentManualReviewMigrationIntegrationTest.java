@@ -20,7 +20,7 @@ class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerS
     private JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("V19: payments 상태 CHECK 에 CONFIRM_REVIEW/CANCEL_REVIEW 가 포함된다")
+    @DisplayName("스키마: payments 상태 CHECK 에 CONFIRM_REVIEW/CANCEL_REVIEW 가 포함된다")
     void paymentStatusCheckIncludesReviewStatuses() {
         String definition = constraintDefinition("payments_status_check");
 
@@ -30,7 +30,7 @@ class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerS
     }
 
     @Test
-    @DisplayName("V19: payments.review_reason VARCHAR(30) 와 사유 CHECK 가 추가된다")
+    @DisplayName("스키마: payments.review_reason VARCHAR(30) 와 사유 CHECK 가 추가된다")
     void reviewReasonColumnAndCheck() {
         Integer length = jdbcTemplate.queryForObject("""
                 SELECT character_maximum_length
@@ -47,7 +47,7 @@ class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerS
     }
 
     @Test
-    @DisplayName("V19: payment_manual_resolution_audit 테이블과 (payment_id, resolved_at) 인덱스가 생성된다")
+    @DisplayName("스키마: payment_manual_resolution_audit 테이블과 (payment_id, resolved_at) 인덱스가 생성된다")
     void manualResolutionAuditTable() {
         List<String> columns = jdbcTemplate.queryForList("""
                 SELECT column_name
@@ -65,7 +65,7 @@ class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerS
     }
 
     @Test
-    @DisplayName("V19: payment_event_audit.source CHECK 에 MANUAL 이 추가된다")
+    @DisplayName("스키마: payment_event_audit.source CHECK 에 MANUAL 이 추가된다")
     void eventAuditSourceCheckIncludesManual() {
         String definition = constraintDefinition("payment_event_audit_source_check");
 
@@ -74,7 +74,7 @@ class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerS
     }
 
     @Test
-    @DisplayName("V20: payments 의 Instant 컬럼(진입·확정 시각)은 모두 timestamptz 다")
+    @DisplayName("스키마: payments 의 Instant 컬럼(진입·확정 시각)은 모두 timestamptz 다")
     void paymentInstantColumnsAreTimestamptz() {
         List<String> withoutZone = jdbcTemplate.queryForList("""
                 SELECT column_name
@@ -87,7 +87,7 @@ class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerS
     }
 
     @Test
-    @DisplayName("V21: 회색지대·수동 확인 상태만 담는 (status, id) 부분 인덱스가 생성된다")
+    @DisplayName("스키마: 회색지대·수동 확인 상태만 담는 (status, id) 부분 인덱스가 생성된다")
     void grayZonePartialIndex() {
         String indexDefinition = jdbcTemplate.queryForObject(
                 "SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_payments_gray_zone_status'", String.class);

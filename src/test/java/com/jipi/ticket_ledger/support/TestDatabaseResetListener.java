@@ -3,15 +3,21 @@ package com.jipi.ticket_ledger.support;
 import com.jipi.ticket_ledger.global.config.DataInitializer;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.context.TestContext;
 import org.springframework.test.context.support.AbstractTestExecutionListener;
 
+import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -21,7 +27,7 @@ import java.util.List;
  * 이제 컨테이너와 컨텍스트가 공유·캐시되므로, 클래스 시작(beforeTestClass)마다 같은 상태를 재현한다:
  * <ol>
  *   <li>flyway_schema_history 를 뺀 public 테이블 전부 TRUNCATE ... RESTART IDENTITY CASCADE</li>
- *   <li>마이그레이션이 넣는 시드(V11 queue_feature_flags 단일 행) 복원</li>
+ *   <li>마이그레이션이 넣는 기준 데이터 복원 — {@code db/migration/V*__seed_*.sql} 을 그대로 다시 실행(SQL 중복 없음)</li>
  *   <li>컨텍스트에 {@link DataInitializer} 가 있으면 다시 실행(빈 DB 이므로 데모 데이터를 새로 넣음)</li>
  *   <li>Redis 싱글턴이 떠 있으면 FLUSHALL</li>
  * </ol>
@@ -29,8 +35,8 @@ import java.util.List;
  */
 public class TestDatabaseResetListener extends AbstractTestExecutionListener {
 
-    private static final String SEED_QUEUE_FEATURE_FLAG =
-            "INSERT INTO queue_feature_flags (id, queue_mode, updated_at) VALUES (1, 'OFF', CURRENT_TIMESTAMP)";
+    // 기준 데이터 마이그레이션(버전 순). 실제 마이그레이션 파일을 다시 실행해 시드 SQL 을 테스트에 복제하지 않는다.
+    private static final List<Resource> SEED_MIGRATIONS = loadSeedMigrations();
 
     @Override
     public void beforeTestClass(TestContext testContext) throws Exception {
@@ -57,10 +63,27 @@ public class TestDatabaseResetListener extends AbstractTestExecutionListener {
                 return;
             }
             statement.execute("TRUNCATE TABLE " + String.join(", ", tables) + " RESTART IDENTITY CASCADE");
-            if (tables.contains("\"queue_feature_flags\"")) {
-                statement.execute(SEED_QUEUE_FEATURE_FLAG);
+            for (Resource seed : SEED_MIGRATIONS) {
+                ScriptUtils.executeSqlScript(connection, seed);
             }
         }
+    }
+
+    private static List<Resource> loadSeedMigrations() {
+        try {
+            Resource[] resources = new PathMatchingResourcePatternResolver()
+                    .getResources("classpath:db/migration/V*__seed_*.sql");
+            return Arrays.stream(resources)
+                    .sorted(Comparator.comparingInt(TestDatabaseResetListener::version))
+                    .toList();
+        } catch (IOException e) {
+            throw new IllegalStateException("기준 데이터 마이그레이션을 읽지 못했다", e);
+        }
+    }
+
+    private static int version(Resource resource) {
+        String name = resource.getFilename();
+        return Integer.parseInt(name.substring(1, name.indexOf("__")));
     }
 
     private void flushRedisIfRunning(Class<?> testClass) throws Exception {
