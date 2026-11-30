@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
         "spring.jpa.show-sql=false",
         "logging.level.org.hibernate.SQL=OFF"
 })
-class SeatSummaryProjectionTest extends PostgresTestContainerSupport {
+class SeatProjectionTest extends PostgresTestContainerSupport {
 
     @Autowired
     private EventRepository eventRepository;
@@ -32,8 +32,8 @@ class SeatSummaryProjectionTest extends PostgresTestContainerSupport {
     private SeatRepository seatRepository;
 
     @Test
-    @DisplayName("AVAILABLE 좌석만 id 오름차순 record 로 반환한다")
-    void findAvailableSeatSummariesReturnsRecordsOfAvailableSeatsOnly() {
+    @DisplayName("레이아웃은 상태와 무관하게 전체 좌석을 id 오름차순 record 로, 잔여석은 AVAILABLE id 만 반환한다")
+    void layoutRecordsAndAvailableSeatIds() {
         LocalDateTime now = LocalDateTime.now();
         String runId = String.valueOf(System.nanoTime());
 
@@ -46,13 +46,22 @@ class SeatSummaryProjectionTest extends PostgresTestContainerSupport {
         seatRepository.save(held);
         Seat third = seatRepository.save(new Seat(schedule, "A-3-" + runId, "R", 80000, now));
 
-        List<SeatRepository.SeatSummary> summaries = seatRepository.findAvailableSeatSummariesByScheduleId(schedule.getId());
+        assertEquals(List.of(
+                new SeatRepository.SeatLayoutRow(first.getId(), "A-1-" + runId, "VIP", 100000),
+                new SeatRepository.SeatLayoutRow(held.getId(), "A-2-" + runId, "VIP", 100000),
+                new SeatRepository.SeatLayoutRow(third.getId(), "A-3-" + runId, "R", 80000)
+        ), seatRepository.findLayoutByScheduleId(schedule.getId()));
 
         assertEquals(List.of(
-                new SeatRepository.SeatSummary(first.getId(), "A-1-" + runId, "VIP", 100000, SeatStatus.AVAILABLE),
-                new SeatRepository.SeatSummary(third.getId(), "A-3-" + runId, "R", 80000, SeatStatus.AVAILABLE)
-        ), summaries);
-
+                new SeatRepository.AvailableSeatRow(1L, first.getId()),
+                new SeatRepository.AvailableSeatRow(1L, third.getId())
+        ), seatRepository.findAvailableSeatRowsByScheduleId(schedule.getId()));
+        // 잔여석이 없는 회차도 버전 한 행(seatId=null)이 오고, 없는 회차는 빈 목록이다.
+        Schedule empty = scheduleRepository.save(new Schedule(event, now.plusDays(2), now.plusDays(2).plusHours(2), now));
+        assertEquals(List.of(new SeatRepository.AvailableSeatRow(1L, null)),
+                seatRepository.findAvailableSeatRowsByScheduleId(empty.getId()));
+        assertEquals(List.of(), seatRepository.findAvailableSeatRowsByScheduleId(Long.MAX_VALUE));
+        assertEquals(1L, scheduleRepository.findLayoutVersionById(schedule.getId()).orElseThrow());
         // 상태 집계도 record 생성자 표현식으로 받는다(순서 무관 비교).
         List<SeatRepository.SeatStatusCount> counts = seatRepository.countStatusesByScheduleIds(List.of(schedule.getId()));
         assertEquals(java.util.Set.of(

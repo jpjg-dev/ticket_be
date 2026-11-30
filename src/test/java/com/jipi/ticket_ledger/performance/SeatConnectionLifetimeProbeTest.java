@@ -155,8 +155,8 @@ class SeatConnectionLifetimeProbeTest extends PostgresTestContainerSupport {
                     LocalDateTime.now().plusDays(1).plusHours(2),
                     now
             ));
-            seatRepository.save(new Seat(schedule, "PROBE-1", "VIP", 100000, now));
-            created.set(new Fixture(user.getId(), schedule.getId()));
+            Seat seat = seatRepository.save(new Seat(schedule, "PROBE-1", "VIP", 100000, now));
+            created.set(new Fixture(user.getId(), schedule.getId(), seat.getId()));
         });
 
         fixture = created.get();
@@ -175,9 +175,9 @@ class SeatConnectionLifetimeProbeTest extends PostgresTestContainerSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scheduleId").value(fixture.scheduleId()))
                 .andExpect(jsonPath("$.soldOut").value(false))
-                .andExpect(jsonPath("$.seats.length()").value(1))
-                .andExpect(jsonPath("$.seats[0].seatNumber").value("PROBE-1"))
-                .andExpect(jsonPath("$.seats[0].status").value("AVAILABLE"));
+                .andExpect(jsonPath("$.layoutVersion").value(1))
+                .andExpect(jsonPath("$.availableSeatIds.length()").value(1))
+                .andExpect(jsonPath("$.availableSeatIds[0]").value(fixture.seatId()));
 
         ProbeTrace trace = RECORDER.completedTrace();
         assertNotNull(trace);
@@ -241,7 +241,7 @@ class SeatConnectionLifetimeProbeTest extends PostgresTestContainerSupport {
         ));
     }
 
-    private record Fixture(Long userId, Long scheduleId) {
+    private record Fixture(Long userId, Long scheduleId, Long seatId) {
     }
 
     @TestConfiguration(proxyBeanMethods = false)

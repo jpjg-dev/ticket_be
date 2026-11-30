@@ -7,6 +7,10 @@ import com.jipi.ticket_ledger.event.infrastructure.cache.EventCacheNames;
 import com.jipi.ticket_ledger.global.config.DataInitializer;
 import com.jipi.ticket_ledger.reservation.application.ReservationExpirationService;
 import com.jipi.ticket_ledger.seat.application.SeatQueryService;
+import com.jipi.ticket_ledger.seat.application.SeatLayoutDatabaseReader;
+import com.jipi.ticket_ledger.seat.application.cache.SeatLayoutCache;
+import com.jipi.ticket_ledger.event.application.cache.CacheAsideLoader;
+import jakarta.persistence.EntityNotFoundException;
 import com.jipi.ticket_ledger.seat.domain.SeatRepository;
 import com.jipi.ticket_ledger.seat.domain.SeatStatus;
 import com.jipi.ticket_ledger.support.PostgresTestContainerSupport;
@@ -40,6 +44,7 @@ import java.util.concurrent.Future;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -64,6 +69,15 @@ class EventQueryServiceTest {
 
     @Mock
     private ReservationExpirationService reservationExpirationService;
+
+    @Mock
+    private SeatLayoutCache seatLayoutCache;
+
+    @Mock
+    private SeatLayoutDatabaseReader seatLayoutDatabaseReader;
+
+    @Mock
+    private CacheAsideLoader cacheAsideLoader;
 
     private EventDatabaseReader eventDatabaseReader;
 
@@ -161,24 +175,29 @@ class EventQueryServiceTest {
         assertEquals(10L, response.schedules().get(0).id());    }
 
     @Test
-    @DisplayName("getSeats: 조회 경로에서는 만료 정리를 하지 않고(스케줄러 전담) 상태 집계 후 좌석을 조회한다")
+    @DisplayName("getSeats: 조회 경로에서는 만료 정리를 하지 않고(스케줄러 전담) 레이아웃 버전과 잔여석 id 를 한 쿼리로 조회한다")
     void getSeatsDoesNotExpireReservationsInQueryPath() {
+        when(seatRepository.findAvailableSeatRowsByScheduleId(10L))
+                .thenReturn(List.of(new SeatRepository.AvailableSeatRow(3L, null)));
         when(seatRepository.countStatusesByScheduleIds(anyCollection())).thenReturn(List.of());
-        when(seatRepository.findAvailableSeatSummariesByScheduleId(10L)).thenReturn(List.of());
 
         var response = seatQueryService.getSeats(10L);
 
         assertFalse(response.soldOut());
-        assertEquals(List.of(), response.seats());
+        assertEquals(3L, response.layoutVersion());
+        assertEquals(List.of(), response.availableSeatIds());
 
         verifyNoInteractions(reservationExpirationService);
         var inOrder = inOrder(seatRepository);
+        inOrder.verify(seatRepository).findAvailableSeatRowsByScheduleId(10L);
         inOrder.verify(seatRepository).countStatusesByScheduleIds(anyCollection());
-        inOrder.verify(seatRepository).findAvailableSeatSummariesByScheduleId(10L);    }
+    }
 
     @Test
-    @DisplayName("getSeats: AVAILABLE과 HELD가 없고 BOOKED만 있으면 매진으로 보고 좌석 목록을 조회하지 않는다")
-    void getSeatsReturnsSoldOutWithoutReadingSeatListWhenAllSeatsAreBooked() {
+    @DisplayName("getSeats: AVAILABLE과 HELD가 없고 BOOKED만 있으면 매진(soldOut=true)이고 잔여석 id 는 비어 있다")
+    void getSeatsReturnsSoldOutWhenAllSeatsAreBooked() {
+        when(seatRepository.findAvailableSeatRowsByScheduleId(10L))
+                .thenReturn(List.of(new SeatRepository.AvailableSeatRow(1L, null)));
         when(seatRepository.countStatusesByScheduleIds(anyCollection())).thenReturn(List.of(
                 new SeatRepository.SeatStatusCount(10L, SeatStatus.BOOKED, 1000)
         ));
@@ -187,47 +206,49 @@ class EventQueryServiceTest {
 
         assertTrue(response.soldOut());
         assertEquals(10L, response.scheduleId());
-        assertEquals(List.of(), response.seats());
+        assertEquals(List.of(), response.availableSeatIds());
         verify(seatRepository).countStatusesByScheduleIds(anyCollection());
-        verify(seatRepository, never()).findAvailableSeatSummariesByScheduleId(10L);    }
+    }
 
     @Test
-    @DisplayName("getSeats: HELD 좌석이 남아 있으면 만료 복구 가능성이 있으므로 매진으로 보지 않고 좌석 목록을 조회한다")
+    @DisplayName("getSeats: HELD 좌석이 남아 있으면 만료 복구 가능성이 있으므로 잔여석이 0이어도 매진으로 보지 않는다")
     void getSeatsDoesNotTreatHeldOnlyScheduleAsSoldOut() {
+        when(seatRepository.findAvailableSeatRowsByScheduleId(10L))
+                .thenReturn(List.of(new SeatRepository.AvailableSeatRow(1L, null)));
         when(seatRepository.countStatusesByScheduleIds(anyCollection())).thenReturn(List.of(
                 new SeatRepository.SeatStatusCount(10L, SeatStatus.HELD, 2),
                 new SeatRepository.SeatStatusCount(10L, SeatStatus.BOOKED, 998)
         ));
-        when(seatRepository.findAvailableSeatSummariesByScheduleId(10L)).thenReturn(List.of());
 
         var response = seatQueryService.getSeats(10L);
 
         assertFalse(response.soldOut());
+        assertEquals(List.of(), response.availableSeatIds());
         verify(seatRepository).countStatusesByScheduleIds(anyCollection());
-        verify(seatRepository).findAvailableSeatSummariesByScheduleId(10L);    }
+    }
 
     @Test
-    @DisplayName("getSeats: 좌석 응답은 AVAILABLE projection 필드만 매핑한다")
-    void getSeatsMapsSeatSummaryProjection() {
-        when(seatRepository.countStatusesByScheduleIds(anyCollection())).thenReturn(List.of(
-                new SeatRepository.SeatStatusCount(10L, SeatStatus.AVAILABLE, 2)
-        ));
-        when(seatRepository.findAvailableSeatSummariesByScheduleId(10L)).thenReturn(List.of(
-                new SeatRepository.SeatSummary(1L, "A-1", "R", 1000, SeatStatus.AVAILABLE),
-                new SeatRepository.SeatSummary(2L, "A-2", "R", 1000, SeatStatus.AVAILABLE)
-        ));
+    @DisplayName("getSeats: 잔여석이 있으면 id 만 그대로 돌려주고, 매진일 수 없으므로 상태 집계 쿼리를 생략한다")
+    void getSeatsReturnsAvailableIdsWithoutStatusCount() {
+        when(seatRepository.findAvailableSeatRowsByScheduleId(10L)).thenReturn(List.of(
+                new SeatRepository.AvailableSeatRow(2L, 1L), new SeatRepository.AvailableSeatRow(2L, 2L)));
 
         var response = seatQueryService.getSeats(10L);
 
         assertFalse(response.soldOut());
-        assertEquals(2, response.seats().size());
-        assertEquals(1L, response.seats().get(0).id());
-        assertEquals("A-1", response.seats().get(0).seatNumber());
-        assertEquals("R", response.seats().get(0).grade());
-        assertEquals(1000, response.seats().get(0).price());
-        assertEquals("AVAILABLE", response.seats().get(0).status());
-        verify(seatRepository).countStatusesByScheduleIds(anyCollection());
-        verify(seatRepository).findAvailableSeatSummariesByScheduleId(10L);    }
+        assertEquals(2L, response.layoutVersion());
+        assertEquals(List.of(1L, 2L), response.availableSeatIds());
+        verify(seatRepository, never()).countStatusesByScheduleIds(anyCollection());
+    }
+
+    @Test
+    @DisplayName("getSeats: 회차가 없으면 404(EntityNotFoundException), 상태 집계는 하지 않는다")
+    void getSeatsRejectsUnknownSchedule() {
+        when(seatRepository.findAvailableSeatRowsByScheduleId(99L)).thenReturn(List.of());
+
+        assertThrows(EntityNotFoundException.class, () -> seatQueryService.getSeats(99L));
+        verify(seatRepository, never()).countStatusesByScheduleIds(anyCollection());
+    }
 
     @Test
     @DisplayName("getScheduleAvailability: 회차별 상태 집계로 매진 여부를 계산한다")

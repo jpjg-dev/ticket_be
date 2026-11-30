@@ -47,6 +47,9 @@ cache:
       ttl: 60s
     detail:
       ttl: 5m
+  seat:
+    layout:
+      ttl: 10m
 
 queue:
   auto-activation:
