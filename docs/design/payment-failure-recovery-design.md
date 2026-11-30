@@ -187,7 +187,7 @@ confirm/cancel 두 회색지대를 대칭 이름으로 노출하는 얇은 래�
 
 | 메트릭 | 태그 | 의미 |
 | --- | --- | --- |
-| `payment_gray_zone_recovery_total` | `operation`=confirm\|cancel, `outcome` | 보정 결과(approved/canceled/held_manual/…). `held_manual`은 격리 전이 시 건당 1회(동기 취소 경로는 미기록) |
+| `payment_gray_zone_recovery_total` | `operation`=confirm\|cancel, `outcome` | 보정 결과(approved/canceled/held_manual/…). `held_manual`은 **보정 경로의** 격리 전이만 건당 1회 셉니다. 동기 취소가 `CANCEL_REVIEW`로 격리한 건은 이 카운터에 잡히지 않으므로, 격리 총량은 아래 `backlog{status=~".*_review"}` 게이지와 알림으로 봅니다(두 경로 모두 포함) |
 | `payment_gray_zone_pg_failure_total` | `operation`, `call`=lookup\|cancel | 외부 PG 호출 실패 |
 | `payment_gray_zone_backlog` | `status`=confirming\|canceling\|confirm_review\|cancel_review | 회색지대 잔량과 수동 확인 대기 건수 |
 | `payment_gray_zone_oldest_age_seconds` | `status`=confirming\|canceling | 가장 오래 머문 결제의 체류 시간(초). 대상이 없으면 0 |
@@ -205,7 +205,7 @@ Prometheus rule(`ticket_infra/monitoring/prometheus/rules/payment-gray-zone.yml`
 
 수동 확인 절차:
 
-1. `GET /api/v1/admin/payments/reviews`(ROLE_ADMIN)로 대상(`paymentId`, `orderId`, `status`, `reviewReason`, 진입 시각, VAT 포함 `amount`)을 확인합니다. 보정 로그(`requires manual review`, `HOLD_MANUAL_CANCEL_REVIEW`)에 PG 쪽 orderId·상태가 남습니다. `paymentKey`는 마스킹되어 있습니다.
+1. `GET /api/v1/admin/payments/reviews`(ROLE_ADMIN)로 대상(`paymentId`, `orderId`, `status`, `reviewReason`, 진입 시각, VAT 포함 `amount`)을 확인합니다. 판단 근거 로그(`HOLD_MANUAL decided`, `PG_CANCEL_RECOVERY_HOLD_MANUAL`/`PG_CANCEL_HOLD_MANUAL`)에 PG 쪽 orderId·상태가, 실제 격리 전이 로그(`moved to CONFIRM_REVIEW for manual review`, `HOLD_MANUAL_CANCEL_REVIEW`)에 사유가 남습니다. 전이 로그는 confirm·cancel 모두 락 후 실제 전이가 일어났을 때만 찍히므로, 경합으로 이미 해소된 건은 남지 않습니다. `paymentKey`는 마스킹되어 있습니다.
 2. 체류 알림(`OldestExceeded`)이면 먼저 PG 조회 Circuit Breaker 상태와 PG 장애 여부를 확인합니다. PG가 복구되면 다음 보정 주기에 자동 수렴하므로 상태를 직접 바꾸지 않습니다.
 3. 격리 건은 토스 콘솔에서 실제 결제 상태를 확인하고, 필요한 PG 조치(환불 등)를 **먼저** 콘솔에서 끝냅니다. 종결 API는 PG를 호출하지 않습니다.
 4. `POST /api/v1/admin/payments/{paymentId}/resolve` body `{"reason": "1~200자"}`로 종결합니다. 한 트랜잭션에서 결제 비관적 락 → 상태 재확인 → 도메인 전이 → 예약/좌석 반영 → 감사 행(`payment_manual_resolution_audit`) 기록을 수행합니다.
@@ -215,6 +215,10 @@ Prometheus rule(`ticket_infra/monitoring/prometheus/rules/payment-gray-zone.yml`
 5. 감사 기록은 `payment_id, from_status, to_status, review_reason, admin_user_id, reason, resolved_at`이며 `(payment_id, resolved_at)` 인덱스로 조회합니다.
 
 관리자 수동 승인(`REVIEW -> APPROVED`), API에서 PG 환불 호출, REVIEW를 자동 보정 대상으로 되돌리는 기능은 두지 않습니다.
+
+`CONFIRM_REVIEW`는 마이페이지에서 사용자에게 따로 보이지 않습니다(예매 그룹이 `PENDING` 그대로라 결제 확인 중으로 남음). 승인 여부가 확정되지 않은 건을 사용자에게 성공·실패로 단정해 보여주지 않기 위한 의도된 동작입니다. 확정된 예매를 취소하다 격리된 `CANCEL_REVIEW`만 마이페이지에 노출합니다.
+
+동기 취소가 재락 시점에 이미 `CANCELING`이 아니어서(보정 스케줄러가 먼저 확정·격리) 이 요청의 전이가 no-op이 되면, 응답은 `CANCELING`으로 추측하지 않고 결제의 실제 현재 상태(`CANCELED`/`CANCEL_REVIEW` 등)를 다시 읽어 돌려줍니다.
 
 지표 갱신이 실패하면 스케줄러가 예외를 삼키고 게이지는 마지막 값을 유지합니다(backlog와 같은 동작). 스케줄러 정지나 DB 장애 시 체류 알림이 오래된 값으로 계속 울리거나 침묵할 수 있으므로, 알림을 볼 때 스케줄러 로그도 함께 확인합니다.
 
@@ -238,7 +242,7 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 
 `confirming_at`/`canceling_at`은 각각 회색지대 진입 시각으로 grace 판정에 씁니다. `confirming_at`은 V4에서 `timestamptz`로 바뀌었고 `canceling_at`은 `timestamp`로 남아 있어, 두 컬럼을 한 SQL 식(CASE 등)에서 섞어 비교·정렬하지 않습니다. 수동 확인 목록은 상태별로 따로 정렬해 읽은 뒤 `Instant`로 합칩니다.
 
-`V19__add_payment_manual_review.sql`은 상태 CHECK에 `CONFIRM_REVIEW`/`CANCEL_REVIEW`를 추가하고, `review_reason VARCHAR(30)`과 사유 CHECK, 감사 테이블 `payment_manual_resolution_audit`과 `(payment_id, resolved_at)` 인덱스를 만들며, `payment_event_audit.source` CHECK에 `MANUAL`을 추가합니다.
+`V19__add_payment_manual_review.sql`은 상태 CHECK에 `CONFIRM_REVIEW`/`CANCEL_REVIEW`를 추가하고, `review_reason VARCHAR(30)`과 사유 CHECK, REVIEW 상태면 `review_reason NOT NULL`을 강제하는 CHECK(`payments_review_status_reason_check`), 감사 테이블 `payment_manual_resolution_audit`과 `(payment_id, resolved_at)` 인덱스를 만들며, `payment_event_audit.source` CHECK에 `MANUAL`을 추가합니다.
 
 ## 반영된 코드
 
