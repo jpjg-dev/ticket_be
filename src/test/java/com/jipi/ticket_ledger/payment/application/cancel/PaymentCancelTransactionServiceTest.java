@@ -206,12 +206,13 @@ class PaymentCancelTransactionServiceTest {
         when(reservationRepository.findByReservationGroupIdWithSeat(reservation.getReservationGroup().getId()))
                 .thenReturn(List.of(reservation));
 
-        transactionService.applyDecision(
+        boolean applied = transactionService.applyDecision(
                 PAYMENT_ID,
                 CancelDecision.finalizeCancel(),
                 PaymentEventSource.NORMAL
         );
 
+        assertTrue(applied);
         assertEquals(PaymentStatus.CANCELED, payment.getStatus());
         assertEquals(NOW, payment.getCanceledAt());
         assertEquals(ReservationGroupStatus.CANCELED, reservation.getReservationGroup().getStatus());
@@ -229,18 +230,19 @@ class PaymentCancelTransactionServiceTest {
 
         when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
 
-        transactionService.applyDecision(
+        boolean applied = transactionService.applyDecision(
                 PAYMENT_ID,
                 CancelDecision.finalizeCancel(),
                 PaymentEventSource.NORMAL
         );
 
+        assertFalse(applied);
         assertEquals(PaymentStatus.APPROVED, payment.getStatus());
         verify(paymentEventOutbox, never()).append(any());
     }
 
     @Test
-    @DisplayName("applyDecision: HOLD_MANUAL 이면 무쓰기(상태 유지)")
+    @DisplayName("applyDecision: HOLD_MANUAL(방어 분기, 정상 흐름에선 도달 불가)이면 무쓰기 false")
     void applyDecisionHoldManualNoWrite() {
         Reservation reservation = approvedReservation();
         Payment payment = approvedPayment(reservation);
@@ -248,12 +250,13 @@ class PaymentCancelTransactionServiceTest {
 
         when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
 
-        transactionService.applyDecision(
+        boolean applied = transactionService.applyDecision(
                 PAYMENT_ID,
                 CancelDecision.holdManual(PaymentReviewReason.PG_RESPONSE_MISMATCH),
                 PaymentEventSource.NORMAL
         );
 
+        assertFalse(applied);
         assertEquals(PaymentStatus.CANCELING, payment.getStatus());
         assertEquals(ReservationGroupStatus.CONFIRMED, reservation.getReservationGroup().getStatus());
         assertEquals(SeatStatus.BOOKED, reservation.getSeat().getStatus());

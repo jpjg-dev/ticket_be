@@ -39,6 +39,8 @@ public class PaymentCancelService {
      * 동기 취소. 소유자 검증·멱등 단축·반환 시맨틱은 P2 그대로다(메트릭은 비동기 보정 경로에서만 기록).
      *
      * @return 확정 시 CANCELED, 판단 불가로 격리 시 CANCEL_REVIEW, 그 외 미확정은 CANCELING.
+     *         재락 시점에 다른 경로(보정 스케줄러 등)가 먼저 상태를 바꿔 이 요청의 전이가 no-op 이면
+     *         추측하지 않고 결제의 실제 현재 상태를 다시 읽어 반환한다.
      */
     public PaymentStatus cancel(Long paymentId, String cancelReason, Long requesterUserId) {
         CancelingPaymentSnapshot snapshot = paymentCancelTransactionService.markCanceling(paymentId, requesterUserId);
@@ -51,6 +53,8 @@ public class PaymentCancelService {
         return switch (outcome) {
             case CANCELED -> PaymentStatus.CANCELED;
             case HELD_MANUAL -> PaymentStatus.CANCEL_REVIEW;
+            // 경합: 락 후 이미 CANCELING 이 아님 → 실제 상태(CANCELED/CANCEL_REVIEW 등)를 그대로 응답한다.
+            case NOOP_NOT_CANCELING -> paymentCancelTransactionService.findStatus(paymentId);
             default -> PaymentStatus.CANCELING;
         };
     }
@@ -82,14 +86,7 @@ public class PaymentCancelService {
 
         CancelDecision decision = PaymentCancelPolicy.decide(snapshot, PgCancelState.from(lookup));
         return switch (decision.action()) {
-            case FINALIZE -> {
-                paymentCancelTransactionService.applyDecision(
-                        snapshot.paymentId(),
-                        decision,
-                        PaymentEventSource.RECOVERY
-                );
-                yield record(CancelOutcome.CANCELED);
-            }
+            case FINALIZE -> record(finalize(snapshot, decision, PaymentEventSource.RECOVERY));
             // 아직 승인(DONE) → 동기 경로와 동일한 재취소 파이프라인을 같은 멱등키로 공유한다.
             case CANCEL_AGAIN -> record(requestCancelDecideApply(
                     snapshot,
@@ -121,8 +118,7 @@ public class PaymentCancelService {
 
         CancelDecision decision = PaymentCancelPolicy.decide(snapshot, pgState);
         if (decision.action() == CancelAction.FINALIZE) {
-            paymentCancelTransactionService.applyDecision(snapshot.paymentId(), decision, eventSource);
-            return CancelOutcome.CANCELED;
+            return finalize(snapshot, decision, eventSource);
         }
         if (decision.action() == CancelAction.HOLD_MANUAL) {
             logCancelReject(snapshot, "PG_CANCEL_HOLD_MANUAL", true);
@@ -158,6 +154,12 @@ public class PaymentCancelService {
                 return null;
             }
         }
+    }
+
+    /** FINALIZE 적용. 재락 후 실제로 CANCELED 로 전이했을 때만 CANCELED, 이미 CANCELING 이 아니면(경합) NOOP. */
+    private CancelOutcome finalize(CancelingPaymentSnapshot snapshot, CancelDecision decision, PaymentEventSource eventSource) {
+        boolean applied = paymentCancelTransactionService.applyDecision(snapshot.paymentId(), decision, eventSource);
+        return applied ? CancelOutcome.CANCELED : CancelOutcome.NOOP_NOT_CANCELING;
     }
 
     /** HOLD_MANUAL → CANCEL_REVIEW 격리. 실제 전이가 일어났을 때만 HELD_MANUAL(메트릭 건당 1회), 경합이면 NOOP. */

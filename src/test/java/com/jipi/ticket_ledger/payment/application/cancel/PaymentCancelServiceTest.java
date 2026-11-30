@@ -62,9 +62,12 @@ class PaymentCancelServiceTest {
         when(paymentCancelTransactionService.markCanceling(PAYMENT_ID, OWNER_ID)).thenReturn(markedSnapshot());
         when(paymentGateway.cancel("pay-key-1", "사용자 요청", "KRW", "cancel:1"))
                 .thenReturn(new TossCancelResponse("pay-key-1", "CANCELED", 11000, "KRW"));
+        when(paymentCancelTransactionService.applyDecision(eq(PAYMENT_ID), any(CancelDecision.class), eq(PaymentEventSource.NORMAL)))
+                .thenReturn(true);
 
-        paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
+        PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
 
+        assertEquals(PaymentStatus.CANCELED, result);
         verify(paymentGateway).cancel("pay-key-1", "사용자 요청", "KRW", "cancel:1");
         verify(paymentCancelTransactionService).applyDecision(
                 eq(PAYMENT_ID),
@@ -91,18 +94,35 @@ class PaymentCancelServiceTest {
     }
 
     @Test
-    @DisplayName("cancel: HOLD_MANUAL 인데 락 후 이미 CANCELING 이 아니면(경합) CANCELING 을 반환한다")
-    void cancelHoldManualRaceReturnsCanceling() {
+    @DisplayName("cancel: HOLD_MANUAL 인데 락 후 이미 CANCELING 이 아니면(경합) 결제의 실제 상태를 반환한다")
+    void cancelHoldManualRaceReturnsActualStatus() {
         when(paymentCancelTransactionService.markCanceling(PAYMENT_ID, OWNER_ID)).thenReturn(markedSnapshot());
         when(paymentGateway.cancel("pay-key-1", "사용자 요청", "KRW", "cancel:1"))
                 .thenReturn(new TossCancelResponse("different-key", "CANCELED", 11000, "KRW"));
         when(paymentCancelTransactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.PG_RESPONSE_MISMATCH))
                 .thenReturn(false);
+        // 보정 스케줄러가 먼저 CANCEL_REVIEW 로 격리한 경합.
+        when(paymentCancelTransactionService.findStatus(PAYMENT_ID)).thenReturn(PaymentStatus.CANCEL_REVIEW);
 
         PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
 
-        assertEquals(PaymentStatus.CANCELING, result);
+        assertEquals(PaymentStatus.CANCEL_REVIEW, result);
         verify(paymentCancelTransactionService, never()).applyDecision(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("cancel: FINALIZE 인데 재락 후 이미 CANCELING 이 아니면(경합) CANCELED 로 단정하지 않고 실제 상태를 반환한다")
+    void cancelFinalizeRaceReturnsActualStatus() {
+        when(paymentCancelTransactionService.markCanceling(PAYMENT_ID, OWNER_ID)).thenReturn(markedSnapshot());
+        when(paymentGateway.cancel("pay-key-1", "사용자 요청", "KRW", "cancel:1"))
+                .thenReturn(new TossCancelResponse("pay-key-1", "CANCELED", 11000, "KRW"));
+        when(paymentCancelTransactionService.applyDecision(eq(PAYMENT_ID), any(CancelDecision.class), eq(PaymentEventSource.NORMAL)))
+                .thenReturn(false);
+        when(paymentCancelTransactionService.findStatus(PAYMENT_ID)).thenReturn(PaymentStatus.CANCEL_REVIEW);
+
+        PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
+
+        assertEquals(PaymentStatus.CANCEL_REVIEW, result);
     }
 
     @Test
@@ -182,6 +202,8 @@ class PaymentCancelServiceTest {
         when(paymentCancelTransactionService.loadCancelingSnapshot(PAYMENT_ID)).thenReturn(markedSnapshot());
         when(paymentGateway.getPaymentByPaymentKey("pay-key-1"))
                 .thenReturn(lookup("pay-key-1", "CANCELED", "KRW"));
+        when(paymentCancelTransactionService.applyDecision(eq(PAYMENT_ID), any(CancelDecision.class), eq(PaymentEventSource.RECOVERY)))
+                .thenReturn(true);
 
         CancelOutcome outcome = paymentCancelService.recoverCanceling(PAYMENT_ID);
 
@@ -203,6 +225,8 @@ class PaymentCancelServiceTest {
                 .thenReturn(lookup("pay-key-1", "DONE", "KRW"));
         when(paymentGateway.cancel("pay-key-1", "CANCEL_RECOVERY", "KRW", "cancel:1"))
                 .thenReturn(new TossCancelResponse("pay-key-1", "CANCELED", 11000, "KRW"));
+        when(paymentCancelTransactionService.applyDecision(eq(PAYMENT_ID), any(CancelDecision.class), eq(PaymentEventSource.RECOVERY)))
+                .thenReturn(true);
 
         CancelOutcome outcome = paymentCancelService.recoverCanceling(PAYMENT_ID);
 
