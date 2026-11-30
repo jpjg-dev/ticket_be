@@ -73,6 +73,19 @@ class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerS
         assertTrue(definition.contains("RECOVERY"), definition);
     }
 
+    @Test
+    @DisplayName("V20: payments 의 Instant 컬럼(진입·확정 시각)은 모두 timestamptz 다")
+    void paymentInstantColumnsAreTimestamptz() {
+        List<String> withoutZone = jdbcTemplate.queryForList("""
+                SELECT column_name
+                  FROM information_schema.columns
+                 WHERE table_name = 'payments'
+                   AND data_type = 'timestamp without time zone'
+                """, String.class);
+
+        assertEquals(List.of(), withoutZone);
+    }
+
     private String constraintDefinition(String constraintName) {
         return jdbcTemplate.queryForObject(
                 "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = ?",

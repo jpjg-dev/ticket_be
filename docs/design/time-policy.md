@@ -63,4 +63,6 @@ API에서 이 값들은 UTC 기준 ISO-8601 시각으로 전달하고, 화면 �
 기존 `TIMESTAMP WITHOUT TIME ZONE` 데이터는 한국 시간으로 저장된 값으로 보고 `Asia/Seoul` 기준 시각을 UTC instant로 변환합니다.
 이를 위해 `V4__convert_event_occurrence_times_to_timestamptz.sql`에서 Instant 대상 컬럼(각 테이블 `created_at`, 예약/결제/토큰 시각, **`events.booking_open_at`**)만 `TIMESTAMP WITH TIME ZONE`으로 변경합니다. 회차 `start_at`/`end_at`는 공연장 로컬 시간이라 그대로 둡니다.
 
+V4 이후 Instant 도입 뒤에 추가된 `payments.canceling_at`(V10)이 실수로 `TIMESTAMP WITHOUT TIME ZONE`으로 만들어져, `V20__convert_payment_canceling_at_to_timestamptz.sql`에서 `timestamptz`로 맞췄습니다. 이 컬럼은 처음부터 Instant(UTC 벽시계)로 저장됐으므로 V4와 달리 `AT TIME ZONE 'UTC'`로 해석합니다. **새 시각 컬럼은 공연장 로컬 시간이 아니면 항상 `TIMESTAMP WITH TIME ZONE`으로 만듭니다.**
+
 > 이미 운영에 적용된 `V1`은 절대 수정하지 않습니다(Flyway 체크섬 불일치로 앱 기동 실패). 스키마 변경은 새 마이그레이션(V4)으로만 합니다.

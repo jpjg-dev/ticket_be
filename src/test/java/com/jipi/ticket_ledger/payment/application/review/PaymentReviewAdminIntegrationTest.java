@@ -28,6 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 
@@ -37,7 +38,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 @SpringBootTest(properties = {
         "spring.jpa.show-sql=false",
-        "logging.level.org.hibernate.SQL=OFF"
+        "logging.level.org.hibernate.SQL=OFF",
+        // DB 세션 타임존을 UTC 가 아닌 값으로 둬, timestamp(시간대 없음) 컬럼이 섞이면 생기는 9시간 밀림을 드러낸다.
+        "spring.datasource.hikari.connection-init-sql=SET TIME ZONE 'Asia/Seoul'"
 })
 class PaymentReviewAdminIntegrationTest extends PostgresTestContainerSupport {
 
@@ -152,6 +155,26 @@ class PaymentReviewAdminIntegrationTest extends PostgresTestContainerSupport {
         assertEquals(PaymentStatus.CANCEL_REVIEW, items.get(1).status());
         assertEquals(PaymentReviewReason.PG_RESPONSE_MISMATCH, items.get(1).reviewReason());
         assertEquals(110_000, items.get(1).amount());
+    }
+
+    @Test
+    @DisplayName("findReviews: 비 UTC DB 세션에서도 진입 시각이 저장한 Instant 그대로이고, 상태를 섞어 진입 시각 순으로 정렬된다")
+    void findReviewsKeepsInstantsAndOrderUnderNonUtcSession() {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        // 승인 확인이 먼저 진입했고 취소 확인은 200초 뒤에 진입했다. canceling_at 이 timestamp(시간대 없음)이면
+        // 한 쿼리의 CASE 정렬에서 세션 타임존(+9h)만큼 앞당겨 해석돼 취소 확인이 먼저 정렬된다(#76 에서 발견된 버그).
+        Instant confirmEnteredAt = now.minusSeconds(300);
+        Instant cancelEnteredAt = now.minusSeconds(100);
+        Ids cancelReview = persistCancelReview("k9", now.minusSeconds(2000), cancelEnteredAt);
+        Ids confirmReview = persistConfirmReview("c9", confirmEnteredAt);
+
+        List<PaymentReviewItem> items = service.findReviews();
+
+        assertEquals(List.of(confirmReview.paymentId(), cancelReview.paymentId()),
+                items.stream().map(PaymentReviewItem::paymentId).toList());
+        assertEquals(confirmEnteredAt, items.get(0).grayZoneEnteredAt());
+        assertEquals(cancelEnteredAt, items.get(1).grayZoneEnteredAt());
+        assertEquals("Asia/Seoul", jdbcTemplate.queryForObject("SHOW TIME ZONE", String.class));
     }
 
     private Ids persistConfirmReview(String suffix, Instant confirmingAt) {

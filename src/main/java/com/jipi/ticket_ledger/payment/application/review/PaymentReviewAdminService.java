@@ -19,9 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Comparator;
 import java.util.List;
-import java.util.stream.Stream;
 
 /**
  * 수동 확인(REVIEW) 결제의 관리자 조회·종결 유스케이스.
@@ -36,10 +34,6 @@ public class PaymentReviewAdminService {
     // API 계약상 목록 상한. 대상이 드물어 페이지네이션은 두지 않는다(환경별로 달라지는 값이 아니라 코드 상수).
     static final int MAX_REVIEW_ITEMS = 100;
     private static final int MAX_REASON_LENGTH = 200;
-    private static final Comparator<PaymentReviewItem> GRAY_ZONE_ENTERED_ORDER =
-            Comparator.comparing(PaymentReviewItem::grayZoneEnteredAt,
-                            Comparator.nullsLast(Comparator.naturalOrder()))
-                    .thenComparing(PaymentReviewItem::paymentId);
 
     private final PaymentRepository paymentRepository;
     private final ReservationRepository reservationRepository;
@@ -49,14 +43,9 @@ public class PaymentReviewAdminService {
 
     @Transactional(readOnly = true)
     public List<PaymentReviewItem> findReviews() {
-        // 상태별로 진입 시각 순 상위 N건씩 읽어 합친 뒤 전체 상위 N건을 자른다(합친 결과의 상위 N건은 반드시 이 안에 있다).
-        PageRequest top = PageRequest.of(0, MAX_REVIEW_ITEMS);
-        return Stream.concat(
-                        paymentRepository.findByStatusOrderByConfirmingAtAscIdAsc(PaymentStatus.CONFIRM_REVIEW, top).stream(),
-                        paymentRepository.findByStatusOrderByCancelingAtAscIdAsc(PaymentStatus.CANCEL_REVIEW, top).stream())
+        // 진입 시각 순 정렬·상한은 DB 한 쿼리가 맡는다(두 진입 시각 컬럼이 모두 timestamptz).
+        return paymentRepository.findReviewsOrderByGrayZoneEnteredAt(PageRequest.of(0, MAX_REVIEW_ITEMS)).stream()
                 .map(PaymentReviewAdminService::toItem)
-                .sorted(GRAY_ZONE_ENTERED_ORDER)
-                .limit(MAX_REVIEW_ITEMS)
                 .toList();
     }
 
