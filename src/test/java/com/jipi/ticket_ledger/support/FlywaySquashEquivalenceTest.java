@@ -18,6 +18,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Flyway 이력 통합(squash) 동등성 검증(기본 실행 제외).
  * <p>
+ * <b>통합 시점(2026-11-30) 1회 검증용이다. V3 이후 마이그레이션을 추가한 뒤에는 실행하지 않는다</b> — 새 세트에만 있는
+ * 변경 때문에 영구히 실패한다. CI 대상도 아니다(git archive 로 통합 전 커밋의 마이그레이션을 꺼내야 하고,
+ * FLYWAY_LEGACY_LOCATION 이 없으면 건너뛴다). 통과 결과는 docs/private/history/flyway-squash-equivalence-2026-11-30/ 에 있다.
+ * 클래스는 검증 방법의 기록으로 남긴다.
+ * <p>
  * 통합 전 마이그레이션 체인(legacy)과 현재 {@code classpath:db/migration} 을 같은 Postgres 컨테이너의 서로 다른 DB 에
  * 각각 적용한 뒤, 최종 스키마와 마이그레이션이 넣은 데이터를 카탈로그 기준으로 비교한다(flyway_schema_history 제외).
  * <ul>
