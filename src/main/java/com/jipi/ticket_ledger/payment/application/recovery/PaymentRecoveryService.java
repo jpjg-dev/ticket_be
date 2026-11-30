@@ -150,11 +150,14 @@ public class PaymentRecoveryService {
                 paymentId -> paymentCancelService.recoverCanceling(paymentId).isRecovered());
     }
 
-    /** 스케줄러 주기마다 CONFIRMING/CANCELING 잔량을 세어 backlog gauge 를 갱신한다(스크레이프마다 DB 조회 회피). */
+    /** 스케줄러 주기마다 CONFIRMING/CANCELING 잔량과 CONFIRM_REVIEW/CANCEL_REVIEW 수동 확인 대기 건수를 세어 backlog gauge 를 갱신한다(스크레이프마다 DB 조회 회피). */
     public void updateBacklogGauges() {
         long confirming = paymentRepository.countByStatus(PaymentStatus.CONFIRMING);
         long canceling = paymentRepository.countByStatus(PaymentStatus.CANCELING);
         paymentRecoveryMetrics.updateBacklog(confirming, canceling);
+        paymentRecoveryMetrics.updateReviewBacklog(
+                paymentRepository.countByStatus(PaymentStatus.CONFIRM_REVIEW),
+                paymentRepository.countByStatus(PaymentStatus.CANCEL_REVIEW));
 
         Instant now = clock.instant();
         paymentRecoveryMetrics.updateOldestAge(

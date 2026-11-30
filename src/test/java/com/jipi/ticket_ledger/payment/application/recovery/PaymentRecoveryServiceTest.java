@@ -247,6 +247,17 @@ class PaymentRecoveryServiceTest {
     }
 
     @Test
+    @DisplayName("updateBacklogGauges: CONFIRM_REVIEW/CANCEL_REVIEW 건수를 review backlog 로 반영한다")
+    void updateBacklogGaugesReflectsReviewCounts() {
+        when(paymentRepository.countByStatus(com.jipi.ticket_ledger.payment.domain.PaymentStatus.CONFIRM_REVIEW)).thenReturn(2L);
+        when(paymentRepository.countByStatus(com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCEL_REVIEW)).thenReturn(1L);
+
+        service.updateBacklogGauges();
+
+        verify(metrics).updateReviewBacklog(2L, 1L);
+    }
+
+    @Test
     @DisplayName("동기경로: 조회 RestClientException → handled=true (CONFIRMING 유지, 스케줄러 위임)")
     void syncLookupFailsHandledTrue() {
         Payment payment = confirmingPayment("order-1");

@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <ul>
  *   <li>payment_gray_zone_recovery_total{operation, outcome} — 보정 결과(approved/canceled/held_manual/…)</li>
  *   <li>payment_gray_zone_pg_failure_total{operation, call} — 외부 PG 호출 실패(lookup/cancel)</li>
- *   <li>payment_gray_zone_backlog{status} — CONFIRMING/CANCELING 잔량(스케줄러 주기마다 AtomicLong 갱신)</li>
+ *   <li>payment_gray_zone_backlog{status} — CONFIRMING/CANCELING 잔량 + CONFIRM_REVIEW/CANCEL_REVIEW 수동 확인 대기(스케줄러 주기마다 갱신)</li>
  *   <li>payment_gray_zone_oldest_age_seconds{status} — 가장 오래 머문 CONFIRMING/CANCELING 의 체류 시간(없으면 0)</li>
  * </ul>
  */
@@ -36,6 +36,8 @@ public class PaymentRecoveryMetrics {
     private final AtomicLong cancelingBacklog = new AtomicLong();
     private final AtomicLong confirmingOldestAgeSeconds = new AtomicLong();
     private final AtomicLong cancelingOldestAgeSeconds = new AtomicLong();
+    private final AtomicLong confirmReviewBacklog = new AtomicLong();
+    private final AtomicLong cancelReviewBacklog = new AtomicLong();
 
     public PaymentRecoveryMetrics(MeterRegistry registry) {
         this.registry = registry;
@@ -47,7 +49,7 @@ public class PaymentRecoveryMetrics {
                 .tag("status", "canceling")
                 .description("가장 오래 머문 CANCELING 결제의 체류 시간(초)")
                 .register(registry);
-        // 수동 보류 알림은 increase() 기반이라, 첫 증가(시계열 생성 0→1)를 놓치지 않도록 0으로 미리 등록한다.
+        // 격리 전이(held_manual) 시계열을 대시보드에서 0부터 보이도록 미리 등록한다. 알림은 review backlog gauge 기준이다.
         registry.counter(RECOVERY_TOTAL, "operation", CONFIRM, "outcome", "held_manual");
         registry.counter(RECOVERY_TOTAL, "operation", CANCEL, "outcome", "held_manual");
         Gauge.builder(BACKLOG, confirmingBacklog, AtomicLong::doubleValue)
@@ -57,6 +59,14 @@ public class PaymentRecoveryMetrics {
         Gauge.builder(BACKLOG, cancelingBacklog, AtomicLong::doubleValue)
                 .tag("status", "canceling")
                 .description("CANCELING 상태로 남아 보정을 기다리는 결제 수")
+                .register(registry);
+        Gauge.builder(BACKLOG, confirmReviewBacklog, AtomicLong::doubleValue)
+                .tag("status", "confirm_review")
+                .description("CONFIRM_REVIEW 로 격리돼 관리자 종결을 기다리는 결제 수(좌석 HELD)")
+                .register(registry);
+        Gauge.builder(BACKLOG, cancelReviewBacklog, AtomicLong::doubleValue)
+                .tag("status", "cancel_review")
+                .description("CANCEL_REVIEW 로 격리돼 관리자 종결을 기다리는 결제 수(좌석 BOOKED)")
                 .register(registry);
     }
 
@@ -94,6 +104,12 @@ public class PaymentRecoveryMetrics {
     public void updateBacklog(long confirming, long canceling) {
         confirmingBacklog.set(confirming);
         cancelingBacklog.set(canceling);
+    }
+
+    /** 스케줄러 주기마다 수동 확인 대기 건수를 갱신한다. 수동 확인 알림(Prometheus 규칙)의 근거 지표다. */
+    public void updateReviewBacklog(long confirmReview, long cancelReview) {
+        confirmReviewBacklog.set(confirmReview);
+        cancelReviewBacklog.set(cancelReview);
     }
 
     /** 스케줄러 주기마다 회색지대 최장 체류 시간을 갱신한다. 장기 체류 알림(Prometheus 규칙)의 근거 지표다. */
