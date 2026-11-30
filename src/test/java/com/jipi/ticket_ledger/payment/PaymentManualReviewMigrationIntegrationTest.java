@@ -86,6 +86,19 @@ class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerS
         assertEquals(List.of(), withoutZone);
     }
 
+    @Test
+    @DisplayName("V21: 회색지대·수동 확인 상태만 담는 (status, id) 부분 인덱스가 생성된다")
+    void grayZonePartialIndex() {
+        String indexDefinition = jdbcTemplate.queryForObject(
+                "SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_payments_gray_zone_status'", String.class);
+
+        assertTrue(indexDefinition.contains("(status, id)"), indexDefinition);
+        for (String status : List.of("CONFIRMING", "CANCELING", "CONFIRM_REVIEW", "CANCEL_REVIEW")) {
+            assertTrue(indexDefinition.contains(status), indexDefinition);
+        }
+        assertTrue(!indexDefinition.contains("APPROVED"), indexDefinition);
+    }
+
     private String constraintDefinition(String constraintName) {
         return jdbcTemplate.queryForObject(
                 "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = ?",
