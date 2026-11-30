@@ -70,6 +70,9 @@ public class PaymentRecoveryTransactionService {
             return false;
         }
         payment.holdForConfirmReview(reason);
+        // 실제 전이가 일어난 경우에만 남긴다(경합 NOOP 은 로그 없음). 취소 측 holdForReview 와 대칭.
+        log.error("CONFIRMING payment moved to CONFIRM_REVIEW for manual review. paymentId={} orderId={} reviewReason={}",
+                payment.getId(), payment.getOrderId(), reason);
         return true;
     }
 
@@ -115,8 +118,9 @@ public class PaymentRecoveryTransactionService {
                 return RecoveryOutcome.REFUNDED_FAILED;
             }
             default -> {
-                // HOLD_MANUAL 은 오케스트레이터가 holdForReview 로 격리한다. 방어적으로 무쓰기 반환.
-                return RecoveryOutcome.HELD_MANUAL;
+                // 방어 코드(도달 불가): HOLD_MANUAL 은 오케스트레이터가 holdForReview 로 격리한다.
+                // 전이 없이 HELD_MANUAL 을 반환하면 held_manual 지표가 부풀므로 무쓰기 NOOP 으로 답한다.
+                return RecoveryOutcome.NOOP_NOT_CONFIRMING;
             }
         }
     }

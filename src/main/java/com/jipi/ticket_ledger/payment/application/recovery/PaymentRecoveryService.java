@@ -69,7 +69,8 @@ public class PaymentRecoveryService {
         if (decision.action() == RecoveryAction.HOLD_MANUAL) {
             // 주문 불일치나 알 수 없는 PG 상태는 자동 변경하지 않고 CONFIRM_REVIEW 로 격리해 자동 보정 루프에서 뺀다.
             // held_manual 은 실제 전이가 일어난 1회만 기록한다(경합으로 이미 해소됐으면 NOOP).
-            log.error("CONFIRMING payment requires manual review. paymentId={} ourOrderId={} pgOrderId={} pgStatus={} reviewReason={}",
+            // 여기선 판단 근거(PG 응답)만 남기고, 격리 전이 error 로그는 holdForReview 가 전이 시에만 남긴다.
+            log.warn("CONFIRMING payment HOLD_MANUAL decided. paymentId={} ourOrderId={} pgOrderId={} pgStatus={} reviewReason={}",
                     paymentId, snapshot.orderId(), lookup.orderId(), lookup.status(), decision.reviewReason());
             boolean held = paymentRecoveryTransactionService.holdForReview(paymentId, decision.reviewReason());
             return record(held ? RecoveryOutcome.HELD_MANUAL : RecoveryOutcome.NOOP_NOT_CONFIRMING);
