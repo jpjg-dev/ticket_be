@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PaymentTest {
     private static final Instant NOW = Instant.parse("2026-09-09T00:00:00Z");
@@ -165,5 +166,175 @@ class PaymentTest {
         User user = new User("user@test.com", "password", "테스터", LocalDateTime.now());
         ReservationGroup group = new ReservationGroup(user, NOW, NOW.plusSeconds(300));
         return new Payment(group, 10000, NOW, "order-ready-guard", "KRW");
+    }
+
+    private Payment confirmingPayment() {
+        Payment payment = readyPayment();
+        payment.confirming(NOW);
+        return payment;
+    }
+
+    private Payment cancelingPayment() {
+        Payment payment = approvedPayment();
+        payment.startCanceling(NOW);
+        return payment;
+    }
+
+    @Test
+    @DisplayName("holdForConfirmReview: CONFIRMING 결제를 CONFIRM_REVIEW 로 격리하고 사유를 기록한다")
+    void holdForConfirmReviewFromConfirming() {
+        Payment payment = confirmingPayment();
+
+        payment.holdForConfirmReview(PaymentReviewReason.ORDER_ID_MISMATCH);
+
+        assertEquals(PaymentStatus.CONFIRM_REVIEW, payment.getStatus());
+        assertEquals(PaymentReviewReason.ORDER_ID_MISMATCH, payment.getReviewReason());
+        assertEquals(NOW, payment.getConfirmingAt());
+    }
+
+    @Test
+    @DisplayName("holdForConfirmReview: CONFIRMING 이 아니면 예외이며 상태·사유를 바꾸지 않는다")
+    void holdForConfirmReviewRejectsNonConfirming() {
+        Payment ready = readyPayment();
+        Payment approved = approvedPayment();
+
+        assertThrows(IllegalStateException.class,
+                () -> ready.holdForConfirmReview(PaymentReviewReason.UNKNOWN_PG_STATUS));
+        assertThrows(IllegalStateException.class,
+                () -> approved.holdForConfirmReview(PaymentReviewReason.UNKNOWN_PG_STATUS));
+
+        assertEquals(PaymentStatus.READY, ready.getStatus());
+        assertEquals(PaymentStatus.APPROVED, approved.getStatus());
+        assertNull(ready.getReviewReason());
+        assertNull(approved.getReviewReason());
+    }
+
+    @Test
+    @DisplayName("holdForConfirmReview: 사유가 null 이면 CONFIRMING 을 유지한다")
+    void holdForConfirmReviewRejectsNullReason() {
+        Payment payment = confirmingPayment();
+
+        assertThrows(NullPointerException.class, () -> payment.holdForConfirmReview(null));
+
+        assertEquals(PaymentStatus.CONFIRMING, payment.getStatus());
+        assertNull(payment.getReviewReason());
+    }
+
+    @Test
+    @DisplayName("holdForCancelReview: CANCELING 결제를 CANCEL_REVIEW 로 격리하고 사유를 기록한다")
+    void holdForCancelReviewFromCanceling() {
+        Payment payment = cancelingPayment();
+
+        payment.holdForCancelReview(PaymentReviewReason.PG_RESPONSE_MISMATCH);
+
+        assertEquals(PaymentStatus.CANCEL_REVIEW, payment.getStatus());
+        assertEquals(PaymentReviewReason.PG_RESPONSE_MISMATCH, payment.getReviewReason());
+        assertEquals(NOW, payment.getCancelingAt());
+    }
+
+    @Test
+    @DisplayName("holdForCancelReview: CANCELING 이 아니면 예외이며 상태를 바꾸지 않는다")
+    void holdForCancelReviewRejectsNonCanceling() {
+        Payment approved = approvedPayment();
+        Payment confirming = confirmingPayment();
+
+        assertThrows(IllegalStateException.class,
+                () -> approved.holdForCancelReview(PaymentReviewReason.REFUND_NOT_CONFIRMED));
+        assertThrows(IllegalStateException.class,
+                () -> confirming.holdForCancelReview(PaymentReviewReason.REFUND_NOT_CONFIRMED));
+
+        assertEquals(PaymentStatus.APPROVED, approved.getStatus());
+        assertEquals(PaymentStatus.CONFIRMING, confirming.getStatus());
+    }
+
+    @Test
+    @DisplayName("holdForCancelReview: 사유가 null 이면 CANCELING 을 유지한다")
+    void holdForCancelReviewRejectsNullReason() {
+        Payment payment = cancelingPayment();
+
+        assertThrows(NullPointerException.class, () -> payment.holdForCancelReview(null));
+
+        assertEquals(PaymentStatus.CANCELING, payment.getStatus());
+        assertNull(payment.getReviewReason());
+    }
+
+    @Test
+    @DisplayName("failFromReview: CONFIRM_REVIEW 결제를 FAILED 로 종결하고 사유는 이력으로 남긴다")
+    void failFromReview() {
+        Payment payment = confirmingPayment();
+        payment.holdForConfirmReview(PaymentReviewReason.UNKNOWN_PG_STATUS);
+
+        payment.failFromReview();
+
+        assertEquals(PaymentStatus.FAILED, payment.getStatus());
+        assertEquals(PaymentReviewReason.UNKNOWN_PG_STATUS, payment.getReviewReason());
+    }
+
+    @Test
+    @DisplayName("failFromReview: CONFIRM_REVIEW 가 아니면(CONFIRMING/CANCEL_REVIEW) 예외")
+    void failFromReviewRejectsNonConfirmReview() {
+        Payment confirming = confirmingPayment();
+        Payment cancelReview = cancelingPayment();
+        cancelReview.holdForCancelReview(PaymentReviewReason.PG_RESPONSE_MISMATCH);
+
+        assertThrows(IllegalStateException.class, confirming::failFromReview);
+        assertThrows(IllegalStateException.class, cancelReview::failFromReview);
+
+        assertEquals(PaymentStatus.CONFIRMING, confirming.getStatus());
+        assertEquals(PaymentStatus.CANCEL_REVIEW, cancelReview.getStatus());
+    }
+
+    @Test
+    @DisplayName("cancelFromReview: CANCEL_REVIEW 결제를 CANCELED 로 종결하고 취소 시각을 기록한다")
+    void cancelFromReview() {
+        Payment payment = cancelingPayment();
+        payment.holdForCancelReview(PaymentReviewReason.REFUND_NOT_CONFIRMED);
+        Instant canceledAt = NOW.plusSeconds(60);
+
+        payment.cancelFromReview(canceledAt);
+
+        assertEquals(PaymentStatus.CANCELED, payment.getStatus());
+        assertEquals(canceledAt, payment.getCanceledAt());
+    }
+
+    @Test
+    @DisplayName("cancelFromReview: CANCEL_REVIEW 가 아니면(CANCELING/CONFIRM_REVIEW) 예외")
+    void cancelFromReviewRejectsNonCancelReview() {
+        Payment canceling = cancelingPayment();
+        Payment confirmReview = confirmingPayment();
+        confirmReview.holdForConfirmReview(PaymentReviewReason.ORDER_ID_MISMATCH);
+
+        assertThrows(IllegalStateException.class, () -> canceling.cancelFromReview(NOW));
+        assertThrows(IllegalStateException.class, () -> confirmReview.cancelFromReview(NOW));
+
+        assertEquals(PaymentStatus.CANCELING, canceling.getStatus());
+        assertNull(canceling.getCanceledAt());
+        assertEquals(PaymentStatus.CONFIRM_REVIEW, confirmReview.getStatus());
+    }
+
+    @Test
+    @DisplayName("cancelFromReview: null 시각이면 CANCEL_REVIEW 를 유지한다")
+    void cancelFromReviewRejectsNull() {
+        Payment payment = cancelingPayment();
+        payment.holdForCancelReview(PaymentReviewReason.PG_RESPONSE_MISMATCH);
+
+        assertThrows(NullPointerException.class, () -> payment.cancelFromReview(null));
+
+        assertEquals(PaymentStatus.CANCEL_REVIEW, payment.getStatus());
+        assertNull(payment.getCanceledAt());
+    }
+
+    @Test
+    @DisplayName("기존 fail()/cancel() 은 REVIEW 상태를 받지 않는다(종결은 전용 메서드로만)")
+    void legacyTransitionsRejectReviewStatuses() {
+        Payment confirmReview = confirmingPayment();
+        confirmReview.holdForConfirmReview(PaymentReviewReason.ORDER_ID_MISMATCH);
+        Payment cancelReview = cancelingPayment();
+        cancelReview.holdForCancelReview(PaymentReviewReason.PG_RESPONSE_MISMATCH);
+
+        assertThrows(IllegalStateException.class, confirmReview::fail);
+        assertThrows(IllegalStateException.class, () -> cancelReview.cancel(NOW));
+        assertTrue(confirmReview.getStatus() == PaymentStatus.CONFIRM_REVIEW
+                && cancelReview.getStatus() == PaymentStatus.CANCEL_REVIEW);
     }
 }

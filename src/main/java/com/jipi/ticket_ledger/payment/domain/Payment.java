@@ -55,6 +55,10 @@ public class Payment {
     @Column(nullable = false, length = 10)
     private String currency;
 
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private PaymentReviewReason reviewReason;
+
     public Payment(ReservationGroup reservationGroup, Integer amount, Instant now, String orderId) {
         this(reservationGroup, amount, now, orderId, "KRW");
     }
@@ -116,6 +120,40 @@ public class Payment {
     public void cancel(Instant canceledAt) {
         if (this.status != PaymentStatus.CANCELING) {
             throw new IllegalStateException("취소 진행 중인 결제만 취소 완료할 수 있습니다.");
+        }
+        Objects.requireNonNull(canceledAt, "취소 완료 시각은 필수입니다.");
+        this.status = PaymentStatus.CANCELED;
+        this.canceledAt = canceledAt;
+    }
+
+    public void holdForConfirmReview(PaymentReviewReason reason) {
+        if (this.status != PaymentStatus.CONFIRMING) {
+            throw new IllegalStateException("승인 진행 중인 결제만 승인 수동 확인 상태로 보류할 수 있습니다.");
+        }
+        Objects.requireNonNull(reason, "수동 확인 사유는 필수입니다.");
+        this.status = PaymentStatus.CONFIRM_REVIEW;
+        this.reviewReason = reason;
+    }
+
+    public void holdForCancelReview(PaymentReviewReason reason) {
+        if (this.status != PaymentStatus.CANCELING) {
+            throw new IllegalStateException("취소 진행 중인 결제만 취소 수동 확인 상태로 보류할 수 있습니다.");
+        }
+        Objects.requireNonNull(reason, "수동 확인 사유는 필수입니다.");
+        this.status = PaymentStatus.CANCEL_REVIEW;
+        this.reviewReason = reason;
+    }
+
+    public void failFromReview() {
+        if (this.status != PaymentStatus.CONFIRM_REVIEW) {
+            throw new IllegalStateException("승인 수동 확인 상태의 결제만 실패로 종결할 수 있습니다.");
+        }
+        this.status = PaymentStatus.FAILED;
+    }
+
+    public void cancelFromReview(Instant canceledAt) {
+        if (this.status != PaymentStatus.CANCEL_REVIEW) {
+            throw new IllegalStateException("취소 수동 확인 상태의 결제만 취소 완료로 종결할 수 있습니다.");
         }
         Objects.requireNonNull(canceledAt, "취소 완료 시각은 필수입니다.");
         this.status = PaymentStatus.CANCELED;
