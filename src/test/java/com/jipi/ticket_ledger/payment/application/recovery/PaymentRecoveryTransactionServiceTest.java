@@ -6,6 +6,7 @@ import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentEventOutbox;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEvent;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.payment.infrastructure.TossPaymentLookupResponse;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
@@ -27,7 +28,9 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -178,6 +181,48 @@ class PaymentRecoveryTransactionServiceTest {
         RecoveryOutcome outcome = transactionService.applyDecision(10L, RecoveryDecision.approve(), doneLookup);
 
         assertEquals(RecoveryOutcome.NOOP_NOT_CONFIRMING, outcome);
+    }
+
+    @Test
+    @DisplayName("holdForReview: 락 후 CONFIRMING 이면 CONFIRM_REVIEW 로 전이하고 예약·좌석·Outbox 는 건드리지 않는다")
+    void holdForReviewMovesConfirmingToReview() {
+        ReservationGroup group = group(NOW.plusSeconds(300));
+        Reservation reservation = pendingHeldReservation(group, NOW.plusSeconds(300));
+        Payment payment = confirmingPayment(group, "order-1");
+        when(paymentRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(payment));
+
+        boolean held = transactionService.holdForReview(10L, PaymentReviewReason.ORDER_ID_MISMATCH);
+
+        assertTrue(held);
+        assertEquals(PaymentStatus.CONFIRM_REVIEW, payment.getStatus());
+        assertEquals(PaymentReviewReason.ORDER_ID_MISMATCH, payment.getReviewReason());
+        assertEquals(ReservationGroupStatus.PENDING, group.getStatus());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        assertEquals(SeatStatus.HELD, reservation.getSeat().getStatus());
+        verify(reservationRepository, never()).findByReservationGroupIdWithSeat(any());
+        verify(paymentEventOutbox, never()).append(any());
+    }
+
+    @Test
+    @DisplayName("holdForReview: 락 후 CONFIRMING 이 아니면(이미 해소) 무쓰기 false")
+    void holdForReviewNoopWhenNotConfirming() {
+        ReservationGroup group = group(NOW.plusSeconds(300));
+        Payment payment = new Payment(group, 10000, NOW, "order-1", "KRW"); // READY
+        when(paymentRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(payment));
+
+        boolean held = transactionService.holdForReview(10L, PaymentReviewReason.UNKNOWN_PG_STATUS);
+
+        assertFalse(held);
+        assertEquals(PaymentStatus.READY, payment.getStatus());
+        assertNull(payment.getReviewReason());
+    }
+
+    @Test
+    @DisplayName("holdForReview: 결제가 없으면 false")
+    void holdForReviewNoopWhenMissing() {
+        when(paymentRepository.findByIdForUpdate(10L)).thenReturn(Optional.empty());
+
+        assertFalse(transactionService.holdForReview(10L, PaymentReviewReason.UNKNOWN_PG_STATUS));
     }
 
     private Payment confirmingPayment(ReservationGroup group, String orderId) {

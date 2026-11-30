@@ -5,6 +5,7 @@ import com.jipi.ticket_ledger.payment.application.cancel.CancelOutcome;
 import com.jipi.ticket_ledger.payment.application.cancel.PaymentCancelService;
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGateway;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayCircuitState;
 import com.jipi.ticket_ledger.payment.infrastructure.TossPaymentLookupResponse;
@@ -107,17 +108,33 @@ class PaymentRecoveryServiceTest {
     }
 
     @Test
-    @DisplayName("recover HOLD_MANUAL: cancel/applyDecision 미호출, 로그와 메트릭만 남긴다")
+    @DisplayName("recover HOLD_MANUAL: cancel/applyDecision 없이 사유와 함께 holdForReview 로 격리하고 held_manual 을 1회 기록한다")
     void recoverHoldManual() {
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(true));
         when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(lookup("DONE", "other-order"));
+        when(transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.ORDER_ID_MISMATCH)).thenReturn(true);
 
         RecoveryOutcome outcome = service.recover(PAYMENT_ID);
 
         assertEquals(RecoveryOutcome.HELD_MANUAL, outcome);
         verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
         verify(transactionService, never()).applyDecision(any(), any(), any());
+        verify(transactionService).holdForReview(PAYMENT_ID, PaymentReviewReason.ORDER_ID_MISMATCH);
         verify(metrics).record(RecoveryOutcome.HELD_MANUAL);
+    }
+
+    @Test
+    @DisplayName("recover HOLD_MANUAL: 락 후 이미 CONFIRMING 이 아니면(경합) NOOP 이며 held_manual 을 기록하지 않는다")
+    void recoverHoldManualRaceIsNoop() {
+        when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(true));
+        when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(lookup("NEW_UNKNOWN_STATUS", "order-1"));
+        when(transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.UNKNOWN_PG_STATUS)).thenReturn(false);
+
+        RecoveryOutcome outcome = service.recover(PAYMENT_ID);
+
+        assertEquals(RecoveryOutcome.NOOP_NOT_CONFIRMING, outcome);
+        verify(metrics).record(RecoveryOutcome.NOOP_NOT_CONFIRMING);
+        verify(metrics, never()).record(RecoveryOutcome.HELD_MANUAL);
     }
 
     @Test

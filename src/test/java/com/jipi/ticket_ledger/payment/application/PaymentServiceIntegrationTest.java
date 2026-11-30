@@ -8,6 +8,7 @@ import com.jipi.ticket_ledger.event.domain.ScheduleRepository;
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentAmount;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
+import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.payment.infrastructure.TossCancelResponse;
 import com.jipi.ticket_ledger.payment.infrastructure.TossConfirmResponse;
@@ -932,8 +933,8 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("recoverConfirmingPayments: PG 조회 orderId가 불일치하면 자동 처리하지 않고 CONFIRMING을 유지한다")
-    void recoverConfirmingPaymentOrderIdMismatchKeepsConfirming() {
+    @DisplayName("recoverConfirmingPayments: PG 조회 orderId 불일치면 CONFIRM_REVIEW 로 격리하고 다음 주기에는 PG 를 다시 조회하지 않는다")
+    void recoverConfirmingPaymentOrderIdMismatchMovesToConfirmReview() {
         Fixture fixture = createPendingReservationFixture(false);
         Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
         paymentIds.add(ready.getId());
@@ -963,10 +964,19 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         Seat seat = seatRepository.findById(fixture.seatId).orElseThrow();
 
         assertEquals(0, recoveredCount);
-        assertEquals(PaymentStatus.CONFIRMING, payment.getStatus());
+        assertEquals(PaymentStatus.CONFIRM_REVIEW, payment.getStatus());
+        assertEquals(PaymentReviewReason.ORDER_ID_MISMATCH, payment.getReviewReason());
+        assertEquals(ReservationGroupStatus.PENDING,
+                reservationGroupRepository.findById(fixture.reservationGroupId).orElseThrow().getStatus());
         assertEquals(ReservationStatus.PENDING, reservation.getStatus());
         assertEquals(SeatStatus.HELD, seat.getStatus());
         verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
+
+        // 다음 주기: REVIEW 는 stale 후보가 아니므로 PG 를 다시 조회하지 않는다(무한 재조회 차단).
+        assertFalse(paymentRecoveryService.findStaleConfirmingPaymentIds(Duration.ZERO, Integer.MAX_VALUE)
+                .contains(ready.getId()));
+        paymentRecoveryService.reconcileStaleConfirmingPayments(Duration.ZERO, Integer.MAX_VALUE);
+        verify(paymentGateway, times(1)).getPaymentByOrderId(ready.getOrderId());
     }
 
     @Test
