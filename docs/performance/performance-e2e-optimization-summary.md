@@ -91,7 +91,7 @@
 적용 내용:
 
 - `GET /api/v1/event/schedules/availability?scheduleIds=...` batch API를 사용했습니다.
-- 좌석 조회 응답을 `{ scheduleId, soldOut, seats }` wrapper로 변경했습니다.
+- 좌석 조회 응답을 `{ scheduleId, soldOut, seats }` wrapper로 변경했습니다. (현재는 정적 레이아웃 `/seat-layout`과 실시간 잔여석 id `/seats`로 분리됐습니다 — [좌석 응답 분리](../design/seat-layout-availability-split.md))
 - `/seats`는 만료 처리 후 availability를 먼저 확인하고, 매진이면 좌석 목록 projection 조회를 생략합니다.
 - 프론트 좌석 화면도 진입 회차 또는 선택 회차가 이미 매진이면 불필요한 좌석 조회를 생략합니다.
 

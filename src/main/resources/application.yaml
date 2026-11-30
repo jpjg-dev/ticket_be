@@ -218,6 +218,10 @@ cache:
       retry-after-seconds: 1
       ttl-jitter-ratio: 0.1
       schedule-boundary-safety-margin: 1s
+  seat:
+    layout:
+      # 좌석 배치(정적). 레이아웃 변경 시 SeatLayoutCommandService 가 즉시 evict 하므로 TTL 은 안전망이다.
+      ttl: 10m
 
 queue:
   admission:

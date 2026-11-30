@@ -5,7 +5,8 @@ import com.jipi.ticket_ledger.seat.application.SeatQueryService;
 import com.jipi.ticket_ledger.event.application.model.EventDetailResponse;
 import com.jipi.ticket_ledger.event.application.model.EventListResponse;
 import com.jipi.ticket_ledger.seat.application.model.SeatAvailabilityResponse;
-import com.jipi.ticket_ledger.seat.application.model.SeatListResponse;
+import com.jipi.ticket_ledger.seat.application.model.ScheduleSeatAvailabilityResponse;
+import com.jipi.ticket_ledger.seat.application.model.SeatLayoutResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -35,9 +36,19 @@ public class EventController {
         return eventQueryService.getEvent(eventId);
     }
 
-    @Operation(summary = "회차 좌석 조회", description = "특정 회차의 좌석 목록을 조회합니다.")
+    @Operation(summary = "회차 좌석 레이아웃 조회(캐시)",
+            description = "회차의 전체 좌석 구성(좌석번호·등급·가격)을 판매 상태 없이 조회합니다. Redis에 캐시되며, "
+                    + "layoutVersion이 잔여석 조회 응답과 다를 때만 다시 받으면 됩니다. 회차가 없으면 404.")
+    @GetMapping("/schedules/{scheduleId}/seat-layout")
+    public SeatLayoutResponse getSeatLayout(@PathVariable Long scheduleId) {
+        return seatQueryService.getSeatLayout(scheduleId);
+    }
+
+    @Operation(summary = "회차 실시간 잔여석 조회",
+            description = "예매 가능한 좌석 id 목록과 매진 여부, 현재 레이아웃 버전을 조회합니다(캐시하지 않음). "
+                    + "매진이면 availableSeatIds는 빈 목록입니다. 회차가 없으면 404.")
     @GetMapping("/schedules/{scheduleId}/seats")
-    public SeatListResponse getSeats(@PathVariable Long scheduleId) {
+    public ScheduleSeatAvailabilityResponse getSeats(@PathVariable Long scheduleId) {
         return seatQueryService.getSeats(scheduleId);
     }
 

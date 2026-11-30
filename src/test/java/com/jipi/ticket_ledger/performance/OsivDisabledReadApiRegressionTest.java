@@ -163,12 +163,13 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
     void seatsGet_serializesWithoutTouchingExpiredHold() throws Exception {
         assertOsivDisabled();
 
-        // 인증 사용자 조회 + 상태 집계 + 가용 좌석 목록
+        // 인증 사용자 조회 + (레이아웃 버전·잔여석 id 한 쿼리) + 잔여석이 없을 때만 상태 집계
         performWithSqlLimit(get("/api/v1/event/schedules/{scheduleId}/seats", fixture.scheduleId()), 3)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scheduleId").value(fixture.scheduleId()))
                 .andExpect(jsonPath("$.soldOut").value(false))
-                .andExpect(jsonPath("$.seats.length()").value(0));
+                .andExpect(jsonPath("$.layoutVersion").value(1))
+                .andExpect(jsonPath("$.availableSeatIds.length()").value(0));
 
         // 만료된 선점은 조회로 바뀌지 않는다.
         assertEquals("PENDING", statusOf("reservation_groups", fixture.expiredGroupId()));
