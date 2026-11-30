@@ -33,7 +33,7 @@ import java.util.Map;
 class GrayZoneQueryPlanProbeTest extends PostgresTestContainerSupport {
 
     private static final int PAYMENTS = 500_000;
-    // V21 이 만드는 실제 인덱스. "인덱스 없음" 측정을 위해 잠시 지웠다가 같은 정의로 다시 만든다.
+    // 기준 스키마(V1)가 만드는 실제 인덱스. "인덱스 없음" 측정을 위해 잠시 지웠다가 같은 정의로 다시 만든다.
     private static final String GRAY_ZONE_INDEX = "idx_payments_gray_zone_status";
 
     private static final Map<String, String> QUERIES = new LinkedHashMap<>();

@@ -2,7 +2,7 @@ package com.jipi.ticket_ledger.payment.domain;
 
 /**
  * 보정이 자동 결정을 못 해 결제를 수동 확인(REVIEW) 상태로 격리한 사유.
- * DB 값은 V19 payments_review_reason_check 와 일치해야 한다.
+ * DB 값은 payments_review_reason_check(V1__init_schema.sql) 와 일치해야 한다.
  */
 public enum PaymentReviewReason {
     ORDER_ID_MISMATCH,    // confirm: PG 승인 건의 orderId 가 우리 주문과 다름

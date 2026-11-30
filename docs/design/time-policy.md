@@ -58,11 +58,10 @@ API에서 이 값들은 UTC 기준 ISO-8601 시각으로 전달하고, 화면 �
 
 향후 해외 공연장을 지원하면 단일 `service-zone` 대신 **공연장(venue)별 timezone 컬럼**을 추가하고, 시작/종료 비교·표시를 venue 존 기준으로 확장합니다. 이때도 시작 시간은 Instant가 아니라 `LocalDateTime` + venue 존으로 두는 것이 정석입니다(미래의 "벽시계 약속"은 DST·타임존 룰 변경에도 현지 시각이 유지돼야 하므로).
 
-## 기존 데이터 마이그레이션
+## 스키마 규칙
 
-기존 `TIMESTAMP WITHOUT TIME ZONE` 데이터는 한국 시간으로 저장된 값으로 보고 `Asia/Seoul` 기준 시각을 UTC instant로 변환합니다.
-이를 위해 `V4__convert_event_occurrence_times_to_timestamptz.sql`에서 Instant 대상 컬럼(각 테이블 `created_at`, 예약/결제/토큰 시각, **`events.booking_open_at`**)만 `TIMESTAMP WITH TIME ZONE`으로 변경합니다. 회차 `start_at`/`end_at`는 공연장 로컬 시간이라 그대로 둡니다.
+기준 스키마 `V1__init_schema.sql`에서 Instant 대상 컬럼(각 테이블 `created_at`, 예약/결제/토큰/Outbox·감사 시각, **`events.booking_open_at`**)은 모두 `TIMESTAMP WITH TIME ZONE`이고, 회차 `start_at`/`end_at`만 공연장 로컬 시간이라 `TIMESTAMP WITHOUT TIME ZONE`입니다. **새 시각 컬럼은 공연장 로컬 시간이 아니면 항상 `TIMESTAMP WITH TIME ZONE`으로 만듭니다.**
 
-V4 이후 Instant 도입 뒤에 추가된 `payments.canceling_at`(V10)이 실수로 `TIMESTAMP WITHOUT TIME ZONE`으로 만들어져, `V20__convert_payment_canceling_at_to_timestamptz.sql`에서 `timestamptz`로 맞췄습니다. 이 컬럼은 처음부터 Instant(UTC 벽시계)로 저장됐으므로 V4와 달리 `AT TIME ZONE 'UTC'`로 해석합니다. **새 시각 컬럼은 공연장 로컬 시간이 아니면 항상 `TIMESTAMP WITH TIME ZONE`으로 만듭니다.**
+이력(2026-11-30 통합 전): 처음에는 시각 컬럼이 모두 시간대 없는 타입이었고, Instant 도입 때 한국 시간 벽시계로 저장된 값을 `AT TIME ZONE 'Asia/Seoul'`로 변환했습니다. 이후 추가된 `payments.canceling_at`이 실수로 시간대 없는 타입으로 만들어져 9시간 정렬 버그를 일으켰고, 이 컬럼은 처음부터 Instant(UTC 벽시계)로 저장됐으므로 `AT TIME ZONE 'UTC'`로 변환했습니다(#76). 통합 후 기준 스키마에는 이 결과만 남아 있습니다([flyway-history-squash.md](flyway-history-squash.md)).
 
-> 이미 운영에 적용된 `V1`은 절대 수정하지 않습니다(Flyway 체크섬 불일치로 앱 기동 실패). 스키마 변경은 새 마이그레이션(V4)으로만 합니다.
+> 한 번 적용된 마이그레이션 파일은 수정하지 않습니다(Flyway 체크섬 불일치로 앱 기동 실패). 스키마 변경은 새 버전(`V3__...`부터)으로만 합니다.

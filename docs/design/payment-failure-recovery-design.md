@@ -226,25 +226,24 @@ Prometheus rule(`ticket_infra/monitoring/prometheus/rules/payment-gray-zone.yml`
 - **동기 취소는 메트릭을 기록하지 않습니다**(메트릭 스코프가 "보정"). 사용자 취소 볼륨은 backlog gauge로 간접 관측합니다(트레이드오프 8).
 - `/actuator/prometheus`에서 회색지대 지표와 Resilience4j의 연산별 회로 상태·호출 결과를 함께 수집합니다. 운영에서는 nginx가 `/actuator`를 차단하고 내부 Prometheus만 접근합니다.
 
-## DB 마이그레이션 (Flyway)
+## DB 스키마 (Flyway)
 
-`V3__add_payment_confirming_state.sql`가 `CONFIRMING`과 `confirming_at`을, `V10__add_payment_canceling_state.sql`가 `CANCELING`과 `canceling_at`을 추가했습니다. 최종 CHECK 제약은 아래와 같습니다.
+결제 관련 스키마는 기준 스키마 `V1__init_schema.sql`의 "결제" 절에 모여 있습니다(2026-11-30 이력 통합, [flyway-history-squash.md](flyway-history-squash.md)).
 
 ```sql
--- V3: 상태 CHECK 제약에 CONFIRMING 추가 + confirming_at 컬럼
--- V10: 상태 CHECK 제약에 CANCELING 추가 + canceling_at 컬럼
-ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_status_check;
-ALTER TABLE payments ADD CONSTRAINT payments_status_check
-  CHECK (status IN ('READY','CONFIRMING','APPROVED','FAILED','CANCELED','CANCELING'));
-ALTER TABLE payments ADD COLUMN IF NOT EXISTS confirming_at timestamp NULL;  -- V3
-ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- V10 (V20 에서 timestamptz 로 변경)
+CONSTRAINT payments_status_check
+    CHECK (status IN ('READY', 'CONFIRMING', 'APPROVED', 'FAILED', 'CANCELED', 'CANCELING',
+                      'CONFIRM_REVIEW', 'CANCEL_REVIEW')),
+CONSTRAINT payments_review_reason_check
+    CHECK (review_reason IN ('ORDER_ID_MISMATCH', 'UNKNOWN_PG_STATUS', 'PG_RESPONSE_MISMATCH', 'REFUND_NOT_CONFIRMED')),
+CONSTRAINT payments_review_status_reason_check   -- REVIEW 상태면 사유 필수
+    CHECK (status NOT IN ('CONFIRM_REVIEW', 'CANCEL_REVIEW') OR review_reason IS NOT NULL)
 ```
 
-`confirming_at`/`canceling_at`은 각각 회색지대 진입 시각으로 grace 판정에 씁니다. `confirming_at`은 V4에서, `canceling_at`은 `V20__convert_payment_canceling_at_to_timestamptz.sql`에서 `timestamptz`로 바꿨습니다(기존 값은 UTC 벽시계로 저장돼 있어 `AT TIME ZONE 'UTC'`로 해석). V20 이전에는 `canceling_at`만 `timestamp`라, 두 컬럼을 한 SQL 식(CASE 정렬)에서 섞으면 DB 세션 타임존만큼(Asia/Seoul이면 9시간) 어긋났습니다. 이제 수동 확인 목록은 한 쿼리에서 `CASE` 진입 시각 순으로 정렬하며, 세션 타임존을 Asia/Seoul로 둔 통합 테스트(`PaymentReviewAdminIntegrationTest`)가 이 회귀를 막습니다. `payments`에는 시간대 없는 시각 컬럼이 남아 있지 않습니다(`PaymentManualReviewMigrationIntegrationTest`).
+- `confirming_at`/`canceling_at`은 각각 회색지대 진입 시각으로 grace 판정에 쓰며 둘 다 `timestamptz`입니다. 통합 전에는 `canceling_at`만 `timestamp`(시간대 없음)여서, 두 컬럼을 한 SQL 식(CASE 정렬)에서 섞으면 DB 세션 타임존만큼(Asia/Seoul이면 9시간) 어긋났습니다(#76에서 발견해 `timestamptz`로 통일, 기존 값은 UTC 벽시계라 `AT TIME ZONE 'UTC'`로 해석). 이제 수동 확인 목록은 한 쿼리에서 `CASE` 진입 시각 순으로 정렬하며, 세션 타임존을 Asia/Seoul로 둔 통합 테스트(`PaymentReviewAdminIntegrationTest`)가 이 회귀를 막습니다. `payments`에 시간대 없는 시각 컬럼이 없다는 것은 `PaymentManualReviewMigrationIntegrationTest`가 확인합니다.
+- 수동 확인 종결 감사 테이블 `payment_manual_resolution_audit`(`(payment_id, resolved_at)` 인덱스)과 `payment_event_audit.source`의 `MANUAL` 값도 같은 파일에 있습니다.
 
-`V19__add_payment_manual_review.sql`은 상태 CHECK에 `CONFIRM_REVIEW`/`CANCEL_REVIEW`를 추가하고, `review_reason VARCHAR(30)`과 사유 CHECK, REVIEW 상태면 `review_reason NOT NULL`을 강제하는 CHECK(`payments_review_status_reason_check`), 감사 테이블 `payment_manual_resolution_audit`과 `(payment_id, resolved_at)` 인덱스를 만들며, `payment_event_audit.source` CHECK에 `MANUAL`을 추가합니다.
-
-## 회색지대 조회 인덱스 (V21)
+## 회색지대 조회 인덱스
 
 보정 스케줄러·게이지·관리자 목록은 주기마다 `payments.status` 기준 조회 9회(stale 2 + count 4 + 최장 체류 2 + 수동 확인 목록 1)를 합니다. `status` 인덱스가 없어 모두 Seq Scan이었으므로, 운영과 비슷한 분포에서 실행 계획을 재고 결정했습니다.
 
@@ -258,7 +257,7 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 | `min(confirming_at)` / `min(canceling_at)` | 29.6 / 31.7 ms | 0.08 / 0.14 ms |
 | 수동 확인 목록 (top 100) | 35.6 ms | 0.12 ms |
 
-- **판단**: 인덱스 없이는 쿼리마다 67 MB 힙 전체를 읽어 주기당 약 300 ms의 DB 시간과 버퍼 압박이 생기고, 결제가 쌓일수록 선형으로 늘어납니다. 회색지대 행은 늘 소수라 부분 인덱스는 16 kB이고 전이 순간에만 갱신됩니다. 그래서 `V21__add_payment_gray_zone_partial_index.sql`로 `payments (status, id) WHERE status IN ('CONFIRMING','CANCELING','CONFIRM_REVIEW','CANCEL_REVIEW')`를 추가했습니다. `(status, id)`는 stale 조회의 `order by id limit n`을 인덱스 순서로 끊습니다.
+- **판단**: 인덱스 없이는 쿼리마다 67 MB 힙 전체를 읽어 주기당 약 300 ms의 DB 시간과 버퍼 압박이 생기고, 결제가 쌓일수록 선형으로 늘어납니다. 회색지대 행은 늘 소수라 부분 인덱스는 16 kB이고 전이 순간에만 갱신됩니다. 그래서 부분 인덱스 `idx_payments_gray_zone_status` — `payments (status, id) WHERE status IN ('CONFIRMING','CANCELING','CONFIRM_REVIEW','CANCEL_REVIEW')` — 를 추가했습니다(현재 기준 스키마 `V1__init_schema.sql`에 포함). `(status, id)`는 stale 조회의 `order by id limit n`을 인덱스 순서로 끊습니다.
 - **바인드 파라미터**: `countByStatus(:status)`를 서버측 prepared statement로 9회 실행해도 custom plan으로 Index Only Scan을 썼습니다. `force_generic_plan`(최악)에서는 인덱스 이전과 같은 병렬 Seq Scan으로 돌아갑니다(트레이드오프 6).
 - 원본 실행 계획은 비공개 노트(`docs/private/performance/`)에 남겼습니다.
 
@@ -267,7 +266,7 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 | 영역 | 파일 |
 | --- | --- |
 | 상태/도메인 가드 | `Payment`(`startCanceling`/`cancel` 가드 CANCELING→CANCELED), `PaymentStatus` |
-| 마이그레이션 | `V3__add_payment_confirming_state.sql`, `V10__add_payment_canceling_state.sql`, `V19__add_payment_manual_review.sql` |
+| 마이그레이션 | `V1__init_schema.sql`(결제 절) |
 | 동기 승인 오케스트레이션 | `PaymentConfirmService` |
 | confirm 트랜잭션 경계 | `PaymentConfirmTransactionService` |
 | PG 승인 응답 검증 | `PaymentPgApprovalValidator` |
@@ -289,7 +288,7 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS canceling_at  timestamp NULL;  -- 
 
 ### 반영됨
 
-- **회색지대 부분 인덱스(V21, #76 마무리)**: 아래 [회색지대 조회 인덱스](#회색지대-조회-인덱스-v21) 참고.
+- **회색지대 부분 인덱스(#76 마무리)**: 위 [회색지대 조회 인덱스](#회색지대-조회-인덱스) 참고.
 - **수동 확인 상태 분리 + 관리자 조치 API**: `HOLD_MANUAL`을 `CONFIRM_REVIEW`/`CANCEL_REVIEW`로 격리해 매 주기 PG 재조회·재보류(핫루프)를 끊고, 운영 DB 직접 SQL 대신 도메인 메서드를 호출하는 `resolve` API와 감사 테이블로 종결합니다. 만료는 `CONFIRM_REVIEW`를 건너뜁니다.
 - **회색지대 장기 체류 관측과 알림(#76)**: 수동 보류와 장기 체류를 `log.error`에만 의존하지 않고 `payment_gray_zone_oldest_age_seconds` 지표와 Prometheus rule로 발견합니다(위 [장기 체류 알림과 수동 확인 절차](#장기-체류-알림과-수동-확인-절차)). 인덱스는 실제 backlog와 실행 계획 근거가 생길 때 추가합니다.
 - **confirm/cancel 두 회색지대 통합**: 취소도 승인과 같은 회색지대(`CANCELING`)로 다루고, 한 스케줄러 주기에서 confirm 배치 → cancel 배치 → backlog gauge를 순차 처리합니다. `Payment.cancel()` 가드를 `CANCELING -> CANCELED`로 좁혀 `APPROVED` 직행을 금지했습니다(REVERT 없음).
