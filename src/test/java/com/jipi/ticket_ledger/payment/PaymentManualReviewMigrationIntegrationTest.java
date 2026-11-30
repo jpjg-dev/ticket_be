@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 
 import java.util.List;
 import java.util.Set;
@@ -13,7 +14,9 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
+// 공유 Postgres 컨테이너는 클래스마다 재기동되므로, 같은 설정의 캐시된 컨텍스트를 재사용하지 않도록 고유 설정 + AFTER_CLASS 로 둔다.
+@SpringBootTest(properties = "app.scheduling.enabled=false")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerSupport {
 
     @Autowired
