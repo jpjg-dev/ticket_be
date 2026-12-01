@@ -160,7 +160,7 @@ SoldOut 정책 적용 후 같은 조건에서 한 번 더 검증했습니다. �
 2026-12-01에 이 시점 코드(`0f34a1a`)를 재현해 OSIV만 바꿔 비교했습니다. 재현 결과는 336.92 RPS, p95 243ms였습니다.
 
 - PG가 즉시 응답하면 차이가 없었습니다.
-- PG 승인이 500ms 걸리면 OSIV on은 112 RPS·p95 27.7초로 무너졌습니다. OSIV off는 336.94 RPS·p95 748ms를 유지했습니다.
+- PG 승인이 500ms 걸리면(Hikari 풀 10, Tomcat 스레드 200) OSIV on은 112 RPS·p95 27.7초로 무너졌습니다. OSIV off는 336.94 RPS·p95 748ms를 유지했습니다.
 - 기준 코드는 OSIV on을 전제로 작성돼 있어, off로 측정하려면 최소 패치가 필요했습니다. 자세한 내용은 [Caffeine 기준점 OSIV on/off 비교](baseline-osiv-comparison.md)를 참고합니다.
 
 ## 최종 판단
