@@ -7,9 +7,11 @@ import com.jipi.ticket_ledger.payment.application.model.ReadyPaymentResult;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayException;
 import com.jipi.ticket_ledger.payment.application.recovery.PaymentRecoveryService;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
+import com.jipi.ticket_ledger.payment.presentation.dto.CancelPaymentRequest;
 import com.jipi.ticket_ledger.payment.presentation.dto.CancelPaymentResponse;
 import com.jipi.ticket_ledger.payment.presentation.dto.ConfirmPaymentRequest;
 import com.jipi.ticket_ledger.payment.presentation.dto.ConfirmPaymentResponse;
+import com.jipi.ticket_ledger.payment.presentation.dto.PaymentFailRedirectRequest;
 import com.jipi.ticket_ledger.payment.presentation.dto.ReadyPaymentRequest;
 import com.jipi.ticket_ledger.payment.presentation.dto.ReadyPaymentResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -19,8 +21,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/payments")
@@ -75,24 +75,23 @@ public class PaymentApiController {
 
     @Operation(summary = "결제 실패 리다이렉트 기록", description = "failUrl로 전달된 code, message, orderId를 백엔드 로그에 기록합니다.")
     @PostMapping("/fail-redirect")
-    public void recordFailRedirect(@RequestBody Map<String, String> request) {
-        String orderId = request.get("orderId");
-        String code = request.get("code");
-        String message = request.get("message");
-
+    public void recordFailRedirect(@RequestBody @Valid PaymentFailRedirectRequest request) {
+        // 필드는 DTO 의 세 개만 받고(그 밖의 키 무시), 길이는 @Size 로 제한, 개행·제어문자는 지운 뒤 로그에 남긴다.
         log.info("event={} orderId={} reason={} message={}",
                 LogEvents.PAYMENT_FAIL_REDIRECT_RECEIVED,
-                (orderId != null && !orderId.isBlank()) ? orderId : "N/A",
-                (code != null && !code.isBlank()) ? code : "UNKNOWN_FAIL_CODE",
-                (message != null && !message.isBlank()) ? message : "N/A");
+                PaymentFailRedirectRequest.sanitize(request.orderId(), "N/A"),
+                PaymentFailRedirectRequest.sanitize(request.code(), "UNKNOWN_FAIL_CODE"),
+                PaymentFailRedirectRequest.sanitize(request.message(), "N/A"));
     }
 
-    @Operation(summary = "결제 취소", description = "결제 식별자로 결제를 취소합니다. 확정 시 CANCELED, PG 미확정 시 CANCELING 을 반환합니다.")
+    @Operation(summary = "결제 취소",
+            description = "결제 식별자로 결제를 취소합니다. 요청 바디 {\"cancelReason\": \"...\"}(1~200자). "
+                    + "확정 시 CANCELED, PG 미확정 시 CANCELING 을 반환합니다.")
     @PostMapping("/{paymentId}/cancel")
     public CancelPaymentResponse cancelPayment(@PathVariable Long paymentId,
-                                               @RequestBody String cancelReason,
+                                               @RequestBody @Valid CancelPaymentRequest request,
                                                @AuthenticationPrincipal Long userId) {
-        PaymentStatus paymentStatus = paymentService.cancelPayment(paymentId, cancelReason, userId);
+        PaymentStatus paymentStatus = paymentService.cancelPayment(paymentId, request.cancelReason(), userId);
         return new CancelPaymentResponse(paymentId, paymentStatus);
     }
 

@@ -404,6 +404,7 @@ GET /api/v1/event/schedules/{scheduleId}/seats
 - 클라이언트는 레이아웃을 한 번 받아 두고, 잔여석 응답의 `layoutVersion`이 다를 때만 레이아웃을 다시 받습니다.
 - `/seats`는 만료 처리를 하지 않습니다(예약 만료 스케줄러 전담, 재판매까지 스케줄러 주기만큼 지연). 매진이면 `{ "soldOut": true, "availableSeatIds": [] }`입니다(`AVAILABLE=0`, `HELD=0`, `BOOKED>0`).
 - 없는 회차는 두 API 모두 `404`입니다.
+- `/schedules/availability`는 `scheduleIds`를 한 번에 최대 100개까지 받습니다(초과 `400`).
 - 화면의 잔여석은 참고값입니다. 최종 중복 예매 방지는 예약 시점의 Redis 좌석 락 + `Seat.version` 낙관적 락이 맡습니다.
 
 ### 예약/결제
@@ -417,6 +418,11 @@ GET  /api/v1/payments/{paymentId}/status
 ```
 
 결제 승인은 `READY -> CONFIRMING` 커밋, PG 호출, `APPROVED / CONFIRMED / BOOKED` 커밋으로 나뉩니다. 결제 취소도 `APPROVED -> CANCELING` 커밋, PG 호출, `CANCELED / CANCELED / AVAILABLE` 커밋으로 대칭 분리됩니다. 취소 요청은 결제 소유자만 수행할 수 있습니다.
+
+- 결제 준비·승인·상태 조회·취소는 모두 결제 소유자만 가능하며, 타인 리소스는 `403`(`FORBIDDEN`)입니다. 승인은 소유자 확인이 PG 호출·`CONFIRMING` 기록보다 먼저 실행됩니다.
+- 취소 요청 바디는 `{ "cancelReason": "..." }`(1~200자, 공백만은 불가)입니다. 형식이 다르거나 길이를 넘으면 `400`.
+- `POST /api/v1/payments/fail-redirect`는 `orderId`(100자)·`code`(100자)·`message`(500자)만 받고, 개행·제어문자를 지운 뒤 로그에 남깁니다.
+- 회원 가입은 이메일 100자·이름 50자 이하, 비밀번호 8자 이상·72바이트(UTF-8) 이하입니다(bcrypt가 72바이트 이후를 잘라 버리므로). 위반은 `400`.
 
 보정 스케줄러는 오래된 `CONFIRMING`/`CANCELING` 결제를 한 주기에 함께 조회하고, PG 상태를 기준으로 각각 승인 확정·실패/환불, 취소 확정으로 정리합니다.
 
