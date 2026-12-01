@@ -59,7 +59,7 @@ public class PaymentConfirmService {
                 confirmingPayment.orderId(),
                 confirmingPayment.totalAmountWithVat(),
                 createConfirmIdempotencyKey(confirmingPayment.orderId())
-        );
+        );
     }
 
     private PaymentGatewayPayment confirmPaymentStatus(String paymentKey, String orderId) {
