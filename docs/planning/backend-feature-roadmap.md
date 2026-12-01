@@ -36,11 +36,14 @@
 - [x] DB 커밋과 이벤트 발행 사이의 유실을 막기 위한 결제 Outbox 저장 경계를 구현했습니다.
 - [x] Audit Consumer가 Inbox와 감사 이력을 같은 로컬 트랜잭션으로 저장하고, 중복·payload 충돌·malformed record를 구분하도록 구현했습니다.
 - [x] DLT 격리, 관리자 수동 requeue 감사, Outbox/Inbox retention과 운영 지표를 구현했습니다.
+- [x] Inbox 중복 판정을 소비자별 `(consumer_name, eventId)`로 바꿔, 같은 결제 이벤트를 읽는 새 소비자를 기존 감사 소비자와 충돌 없이 추가할 수 있게 했습니다.
 - [x] 기존 E2E·Grafana 자료를 기준선으로 재사용해 Outbox 도입 후 결제 지연·DB 부하와 Kafka 장애 시 backlog 복구를 회귀 측정했습니다. 2 vCPU 공유 환경에서는 정합성을 유지했지만 CPU·DB pool 경쟁에 따른 지연 증가를 확인했습니다.
 
 초기에는 단일 DB를 유지하고 애플리케이션 내부의 소유권과 계약부터 분리합니다. 서비스와 DB의 물리 분리는 이벤트 계약과 장애 복구를 검증한 뒤 진행합니다.
 
 Outbox 전달은 `at-least-once`로 보고, 발행 완료 반영 전 장애로 생기는 중복은 Consumer가 `eventId`로 제거합니다. Audit Inbox와 retention까지 검증했습니다. 현재 모놀리스에서는 예약·좌석 핵심 상태 전이를 동기로 유지하므로 상태형 Booking Consumer는 구현하지 않으며, 서비스와 DB 경계를 분리할 때 이벤트 version·순서·보상 계약과 함께 다시 설계합니다. 당장의 후속 검증은 Relay/Audit Consumer 처리율과 E2E 회귀입니다.
+
+**비동기 처리 기준**: 비동기는 (a) 늦게 도착해도 되고 (b) 사용자가 결과를 직접 보거나 쓰지 않는 작업만입니다. 감사 이력, 판매 통계, 운영 알림, 정산 적재, 캐시·검색 인덱스 갱신이 후보입니다. 좌석 선점·결제 승인·만료·보정·금액 검증처럼 예매 성공을 결정하는 판단과, 모바일 티켓 발급(#75 — 결제 승인 트랜잭션 안에서 동기 생성)처럼 사용자가 바로 보는 결과는 동기로 둡니다. 자세한 표는 [결제 Outbox 설계의 비동기 처리 기준](../design/payment-outbox-design.md#비동기-처리-기준)에 있습니다.
 
 성능 회귀와 장애 복구 결과는 [Kafka Outbox 회귀·장애 테스트](../performance/kafka-outbox-regression-test.md)에 정리했습니다. 다음 운영 조정은 Relay/Consumer 처리량 제한과 Kafka 자원 격리를 먼저 검토합니다.
 

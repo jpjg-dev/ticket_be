@@ -17,6 +17,13 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class PaymentAuditInboxTransactionService {
 
+    /**
+     * 이 소비자(결제 감사)의 Inbox 이름. Inbox 중복 판정은 (소비자 이름, eventId) 단위라 다른 소비자와 섞이지 않는다.
+     * Kafka group id(배포 설정)와 일부러 분리했다 — group id 를 바꿔 offset 을 다시 읽어도 이미 처리한 이벤트는 건너뛴다.
+     * V4 마이그레이션이 기존 Inbox 행을 이 값으로 채웠으므로 바꾸지 않는다.
+     */
+    public static final String CONSUMER_NAME = "payment-audit";
+
     private final PaymentAuditInboxStore paymentAuditInboxStore;
     private final PaymentAuditEventCodec paymentAuditEventCodec;
     private final PaymentAuditInboxProperties properties;
@@ -42,7 +49,7 @@ public class PaymentAuditInboxTransactionService {
             return PaymentAuditConsumeResult.duplicate(event.eventType());
         }
 
-        if (!paymentAuditInboxStore.insertInboxIfAbsent(event, payloadHash, metadata, processedAt)) {
+        if (!paymentAuditInboxStore.insertInboxIfAbsent(CONSUMER_NAME, event, payloadHash, metadata, processedAt)) {
             verifyExistingInbox(event, payloadHash, metadata);
             return PaymentAuditConsumeResult.duplicate(event.eventType());
         }
@@ -57,7 +64,7 @@ public class PaymentAuditInboxTransactionService {
             PaymentAuditRecordMetadata metadata,
             Instant processedAt
     ) {
-        if (!paymentAuditInboxStore.insertInboxIfAbsent(event, payloadHash, metadata, processedAt)) {
+        if (!paymentAuditInboxStore.insertInboxIfAbsent(CONSUMER_NAME, event, payloadHash, metadata, processedAt)) {
             verifyExistingInbox(event, payloadHash, metadata);
         }
     }
@@ -68,13 +75,14 @@ public class PaymentAuditInboxTransactionService {
             PaymentAuditRecordMetadata metadata
     ) {
         Optional<StoredEventFingerprint> byEventId =
-                paymentAuditInboxStore.findInboxByEventId(event.eventId());
+                paymentAuditInboxStore.findInboxByEventId(CONSUMER_NAME, event.eventId());
         if (byEventId.isPresent()) {
             verifySamePayload(event.eventId().toString(), payloadHash, byEventId.get());
             return;
         }
 
         StoredEventFingerprint byRecord = paymentAuditInboxStore.findInboxByRecord(
+                        CONSUMER_NAME,
                         metadata.topic(),
                         metadata.partition(),
                         metadata.offset()
