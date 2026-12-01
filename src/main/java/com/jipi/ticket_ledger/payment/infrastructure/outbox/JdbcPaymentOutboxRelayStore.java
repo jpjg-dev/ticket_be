@@ -89,6 +89,8 @@ public class JdbcPaymentOutboxRelayStore implements PaymentOutboxRelayStore {
                AND claim_token = :claimToken
             """;
 
+    // 집계 대상(미발행 PENDING·HOLD_MANUAL)만 읽는다. 모든 집계가 두 상태로 FILTER 되므로 값은 WHERE 없을 때와 같고,
+    // 대부분인 PUBLISHED 를 건너뛰어 기존 미발행 인덱스를 탄다(20만 건 실측 17.7ms→0.20ms, docs/performance/query-optimization-round1.md).
     private static final String BACKLOG_SQL = """
             SELECT COUNT(*) FILTER (WHERE status = 'PENDING') AS pending_count,
                    COUNT(*) FILTER (WHERE status = 'HOLD_MANUAL') AS hold_manual_count,
@@ -104,6 +106,7 @@ public class JdbcPaymentOutboxRelayStore implements PaymentOutboxRelayStore {
                        0
                    ) AS oldest_pending_age_seconds
               FROM payment_outbox_events
+             WHERE status IN ('PENDING', 'HOLD_MANUAL')
             """;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
