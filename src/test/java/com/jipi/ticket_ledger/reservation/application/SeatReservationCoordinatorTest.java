@@ -11,6 +11,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
@@ -89,7 +90,7 @@ class SeatReservationCoordinatorTest {
     void rethrowsOtherIntegrityViolations() {
         SeatReservationCoordinator coordinator = coordinator();
         when(seatLockManager.acquire(List.of(10L))).thenReturn(lockHandle);
-        DataIntegrityViolationException other = integrityViolation("fkb5g9io5h54iwl2inkno50ppln");
+        DataIntegrityViolationException other = integrityViolation("fk57amums6j9fkqwbpw4oceyw9i");
         when(reservationService.createReservation(1L, 5L, List.of(10L))).thenThrow(other);
 
         DataIntegrityViolationException thrown = assertThrows(DataIntegrityViolationException.class,
@@ -97,6 +98,33 @@ class SeatReservationCoordinatorTest {
 
         assertEquals(other, thrown);
         verify(lockHandle).close();
+    }
+
+    @Test
+    void convertsLockFailureOnRedisPathToSeatConflict() {
+        SeatReservationCoordinator coordinator = coordinator();
+        when(seatLockManager.acquire(List.of(10L))).thenReturn(lockHandle);
+        when(reservationService.createReservation(1L, 5L, List.of(10L)))
+                .thenThrow(new CannotAcquireLockException("deadlock detected"));
+
+        assertThrows(SeatLockBusyException.class, () -> coordinator.createReservation(1L, 5L, List.of(10L)));
+
+        verify(lockHandle).close();
+    }
+
+    @Test
+    void convertsLockFailureOnFallbackPathToSeatConflict() {
+        SeatReservationCoordinator coordinator = coordinator();
+        when(seatLockManager.acquire(List.of(10L)))
+                .thenThrow(new SeatLockInfrastructureException(new RuntimeException("redis down"), true));
+        when(fallbackGuard.execute(any())).thenAnswer(invocation -> {
+            java.util.function.Supplier<Long> operation = invocation.getArgument(0);
+            return operation.get();
+        });
+        when(reservationService.createReservationWithPessimisticLock(1L, 5L, List.of(10L)))
+                .thenThrow(new CannotAcquireLockException("lock timeout"));
+
+        assertThrows(SeatLockBusyException.class, () -> coordinator.createReservation(1L, 5L, List.of(10L)));
     }
 
     private static DataIntegrityViolationException integrityViolation(String constraintName) {
