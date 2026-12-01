@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.payment.application.confirm;
 
+import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayState;
 
 import java.util.Objects;
@@ -9,7 +10,7 @@ final class PaymentPgApprovalValidator {
     private PaymentPgApprovalValidator() {
     }
 
-    static void validate(String requestedPaymentKey, ConfirmingPayment confirmingPayment, PaymentPgApproval approval) {
+    static void validate(String requestedPaymentKey, ConfirmingPayment confirmingPayment, PaymentGatewayPayment approval) {
         if (!confirmingPayment.totalAmountWithVat().equals(approval.totalAmount())) {
             throw new IllegalStateException("PG 승인 금액이 일치하지 않습니다.");
         }
@@ -31,7 +32,7 @@ final class PaymentPgApprovalValidator {
         }
     }
 
-    static boolean isApprovedLookup(ConfirmingPayment confirmingPayment, PaymentPgApproval approval) {
+    static boolean isApprovedLookup(ConfirmingPayment confirmingPayment, PaymentGatewayPayment approval) {
         return approval.state() == PaymentGatewayState.APPROVED
                 && confirmingPayment.orderId().equals(approval.orderId())
                 && confirmingPayment.totalAmountWithVat().equals(approval.totalAmount())

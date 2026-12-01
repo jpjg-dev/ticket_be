@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.payment.application.confirm;
 
+import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
 import com.jipi.ticket_ledger.global.log.LogEvents;
 import com.jipi.ticket_ledger.global.log.PaymentLogFormatter;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEvent;
@@ -67,7 +68,7 @@ public class PaymentConfirmTransactionService {
     }
 
     @Transactional
-    public Payment applyApproved(ConfirmingPayment confirmingPayment, PaymentPgApproval approval) {
+    public Payment applyApproved(ConfirmingPayment confirmingPayment, PaymentGatewayPayment approval) {
         Payment payment = paymentRepository.findByOrderIdForUpdate(confirmingPayment.orderId())
                 .orElseThrow(() -> new EntityNotFoundException("결제를 찾을 수 없습니다."));
 
