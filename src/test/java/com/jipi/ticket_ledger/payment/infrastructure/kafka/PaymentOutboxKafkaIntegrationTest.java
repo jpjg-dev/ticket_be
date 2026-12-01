@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.payment.infrastructure.kafka;
 
+import com.jipi.ticket_ledger.global.crypto.Sha256Hasher;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.jipi.ticket_ledger.payment.application.outbox.PaymentOutboxRelayResult;
 import com.jipi.ticket_ledger.payment.application.outbox.PaymentOutboxRelayService;
@@ -189,6 +190,10 @@ class PaymentOutboxKafkaIntegrationTest extends KafkaPostgresTestContainerSuppor
                         .put("eventId", eventId.toString())
                         .put("eventType", eventType)
                         .put("paymentId", payment.getId()),
+                Sha256Hasher.hash(JsonNodeFactory.instance.objectNode()
+                        .put("eventId", eventId.toString())
+                        .put("eventType", eventType)
+                        .put("paymentId", payment.getId()).toString()),
                 NOW,
                 NOW
         ));

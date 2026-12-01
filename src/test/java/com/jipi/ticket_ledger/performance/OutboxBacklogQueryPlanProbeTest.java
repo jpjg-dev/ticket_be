@@ -85,9 +85,9 @@ class OutboxBacklogQueryPlanProbeTest extends PostgresTestContainerSupport {
         long firstPayment = jdbcTemplate.queryForObject("SELECT max(id) FROM payments", Long.class) - EVENTS + 1;
         // 대부분 PUBLISHED, 미발행(PENDING) 100건, HOLD_MANUAL 5건.
         jdbcTemplate.update("""
-                INSERT INTO payment_outbox_events (event_id, payment_id, event_type, event_version, payload, status,
+                INSERT INTO payment_outbox_events (event_id, payment_id, event_type, event_version, payload, payload_hash, status,
                                                    retry_count, occurred_at, created_at, published_at)
-                SELECT gen_random_uuid(), ? + g - 1, 'PaymentApproved', 1, '{}'::jsonb,
+                SELECT gen_random_uuid(), ? + g - 1, 'PaymentApproved', 1, '{}'::jsonb, encode(sha256('{}'::bytea), 'hex'),
                        CASE WHEN g % 2000 = 0 THEN 'PENDING' WHEN g % 40000 = 1 THEN 'HOLD_MANUAL' ELSE 'PUBLISHED' END,
                        0, now() - (g % 1000) * interval '1 second', now() - (g % 1000) * interval '1 second',
                        CASE WHEN g % 2000 = 0 OR g % 40000 = 1 THEN NULL ELSE now() END

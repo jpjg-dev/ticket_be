@@ -44,7 +44,8 @@ public class PaymentOutboxEvent {
     @Column(nullable = false, columnDefinition = "jsonb")
     private JsonNode payload;
 
-    @Column(length = 64)
+    // 감사 기록(payment_event_audit)과 payload 를 대조하는 해시. V8 부터 NOT NULL.
+    @Column(nullable = false, length = 64)
     private String payloadHash;
 
     @Enumerated(EnumType.STRING)
@@ -115,15 +116,4 @@ public class PaymentOutboxEvent {
         );
     }
 
-    public static PaymentOutboxEvent pending(
-            UUID eventId,
-            Long paymentId,
-            String eventType,
-            Integer eventVersion,
-            JsonNode payload,
-            Instant occurredAt,
-            Instant createdAt
-    ) {
-        return pending(eventId, paymentId, eventType, eventVersion, payload, null, occurredAt, createdAt);
-    }
 }

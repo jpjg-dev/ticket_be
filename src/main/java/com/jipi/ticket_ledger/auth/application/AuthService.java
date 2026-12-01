@@ -36,7 +36,8 @@ public class AuthService {
 
     // 로그인 요청을 검증하고 Access Token, Refresh Token을 발급한 뒤 Refresh Token 해시를 저장한다.
     @Transactional
-    public AuthTokens login(String email, String password) {
+    public AuthTokens login(String rawEmail, String password) {
+        String email = User.normalizeEmail(rawEmail);
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> {
                     log.warn("event={} email={} reason={}", LogEvents.AUTH_LOGIN_REJECT, email, "USER_NOT_FOUND");
