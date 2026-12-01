@@ -16,8 +16,6 @@ import java.util.Optional;
 import java.util.Set;
 
 public interface ReservationGroupRepository extends JpaRepository<ReservationGroup, Long> {
-    List<ReservationGroup> findByExpiresAtLessThanEqual(Instant time);
-
     // 스케줄러가 유일한 만료 정리 경로다. 가장 오래 만료된 그룹부터 처리한다.
     // 보정 스케줄러(CONFIRMING)나 관리자(CONFIRM_REVIEW)가 소유한 결제 그룹은 후보에서 제외한다
     // — 집합의 단일 출처는 PaymentStatus.expiryBlockingStatuses() 이며 만료 트랜잭션 가드도 같은 집합을 쓴다.

@@ -12,6 +12,7 @@ import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +26,8 @@ import java.util.function.Predicate;
 @Service
 @RequiredArgsConstructor
 @Slf4j
+// 보정 스케줄러 설정을 여기서 등록한다. 스케줄링 on/off 와 무관하게 바인딩·검증되도록(누락 시 기동 실패) 조건 없는 빈에 둔다.
+@EnableConfigurationProperties(PaymentRecoverySchedulerProperties.class)
 public class PaymentRecoveryService {
 
     private final PaymentRepository paymentRepository;

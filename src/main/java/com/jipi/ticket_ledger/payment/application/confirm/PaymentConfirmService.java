@@ -34,7 +34,7 @@ public class PaymentConfirmService {
             return paymentConfirmTransactionService.getPayment(confirmingPayment.orderId());
         }
 
-        PaymentPgApproval approval;
+        PaymentGatewayPayment approval;
         try {
             approval = permit.execute(() -> confirmWithPg(paymentKey, confirmingPayment));
         } catch (PaymentGatewayException confirmException) {
@@ -42,7 +42,7 @@ public class PaymentConfirmService {
             log.warn("event={} orderId={} paymentId={} reservationGroupId={} reason={}",
                     LogEvents.PAYMENT_CONFIRM_REJECT, confirmingPayment.orderId(), confirmingPayment.paymentId(),
                     confirmingPayment.reservationGroupId(), "PG_CONFIRM_FALLBACK_LOOKUP");
-            PaymentPgApproval lookupApproval = PaymentPgApproval.from(confirmPaymentStatus(paymentKey, confirmingPayment.orderId()));
+            PaymentGatewayPayment lookupApproval = confirmPaymentStatus(paymentKey, confirmingPayment.orderId());
             if (PaymentPgApprovalValidator.isApprovedLookup(confirmingPayment, lookupApproval)) {
                 return paymentConfirmTransactionService.applyApproved(confirmingPayment, lookupApproval);
             }
@@ -53,14 +53,13 @@ public class PaymentConfirmService {
         return paymentConfirmTransactionService.applyApproved(confirmingPayment, approval);
     }
 
-    private PaymentPgApproval confirmWithPg(String paymentKey, ConfirmingPayment confirmingPayment) {
-        PaymentGatewayPayment response = paymentGateway.confirm(
+    private PaymentGatewayPayment confirmWithPg(String paymentKey, ConfirmingPayment confirmingPayment) {
+        return paymentGateway.confirm(
                 paymentKey,
                 confirmingPayment.orderId(),
                 confirmingPayment.totalAmountWithVat(),
                 createConfirmIdempotencyKey(confirmingPayment.orderId())
         );
-        return PaymentPgApproval.from(response);
     }
 
     private PaymentGatewayPayment confirmPaymentStatus(String paymentKey, String orderId) {

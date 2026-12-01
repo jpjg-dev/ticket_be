@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.payment.application.confirm;
 
+import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
 import com.jipi.ticket_ledger.global.log.LogEvents;
 import com.jipi.ticket_ledger.global.log.PaymentLogFormatter;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEvent;
@@ -42,7 +43,7 @@ public class PaymentConfirmTransactionService {
         Payment payment = paymentRepository.findByOrderIdForUpdate(orderId)
                 .orElseThrow(() -> new EntityNotFoundException("결제를 찾을 수 없습니다."));
 
-        List<Reservation> reservations = getReservationsForPayment(payment);
+        List<Reservation> reservations = ReservationRepository.requireWithSeat(reservationRepository, payment.getReservationGroup().getId());
         Long reservationGroupId = payment.getReservationGroup().getId();
         log.info("event={} orderId={} paymentId={} reservationGroupId={} reason={} paymentKeyMasked={}",
                 LogEvents.PAYMENT_CONFIRM_START, orderId, payment.getId(), reservationGroupId, "REQUEST",
@@ -67,7 +68,7 @@ public class PaymentConfirmTransactionService {
     }
 
     @Transactional
-    public Payment applyApproved(ConfirmingPayment confirmingPayment, PaymentPgApproval approval) {
+    public Payment applyApproved(ConfirmingPayment confirmingPayment, PaymentGatewayPayment approval) {
         Payment payment = paymentRepository.findByOrderIdForUpdate(confirmingPayment.orderId())
                 .orElseThrow(() -> new EntityNotFoundException("결제를 찾을 수 없습니다."));
 
@@ -79,7 +80,7 @@ public class PaymentConfirmTransactionService {
             throw new IllegalStateException("승인 진행 중인 결제만 확정할 수 있습니다.");
         }
 
-        List<Reservation> reservations = getReservationsForPayment(payment);
+        List<Reservation> reservations = ReservationRepository.requireWithSeat(reservationRepository, payment.getReservationGroup().getId());
         payment.approve(approval.paymentKey(), approval.method(), approval.status(), clock.instant());
         payment.getReservationGroup().confirm();
         reservations.forEach(reservation -> {
@@ -94,13 +95,5 @@ public class PaymentConfirmTransactionService {
                 PaymentLogFormatter.maskPaymentKey(payment.getPaymentKey()));
 
         return payment;
-    }
-
-    private List<Reservation> getReservationsForPayment(Payment payment) {
-        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(payment.getReservationGroup().getId());
-        if (reservations.isEmpty()) {
-            throw new EntityNotFoundException("예매를 찾을 수 없습니다.");
-        }
-        return reservations;
     }
 }
