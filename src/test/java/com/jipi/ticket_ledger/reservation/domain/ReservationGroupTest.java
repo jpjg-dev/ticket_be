@@ -6,7 +6,8 @@ import com.jipi.ticket_ledger.seat.domain.Seat;
 import com.jipi.ticket_ledger.seat.domain.SeatStatus;
 import com.jipi.ticket_ledger.user.domain.User;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -18,9 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class ReservationGroupTest {
     private static final Instant NOW = Instant.parse("2026-09-09T00:00:00Z");
 
-    @Test
-    @DisplayName("validateReadyPayment: 만료 시각이 지난 그룹은 예외만 던지고 그룹·예약·좌석 상태를 바꾸지 않는다(만료는 스케줄러 전담)")
-    void validateReadyPaymentOnExpiredGroupDoesNotMutate() {
+    @ParameterizedTest(name = "만료 시각 + {0}초")
+    @ValueSource(longs = {0, 1})
+    @DisplayName("validateReadyPayment: 만료 시각 이후(경계 포함) 그룹은 예외만 던지고 그룹·예약·좌석 상태를 바꾸지 않는다(만료는 스케줄러 전담)")
+    void validateReadyPaymentOnExpiredGroupDoesNotMutate(long secondsAfterExpiry) {
         User user = new User("user@test.com", "password", "테스터", NOW);
         Event event = new Event("공연", "설명", "장소", NOW, NOW);
         Schedule schedule = new Schedule(event,
@@ -30,7 +32,7 @@ class ReservationGroupTest {
         ReservationGroup group = new ReservationGroup(user, NOW, NOW.plusSeconds(300));
         Reservation reservation = new Reservation(user, seat, group, NOW, NOW.plusSeconds(300));
 
-        Instant afterExpiry = NOW.plusSeconds(301);
+        Instant afterExpiry = NOW.plusSeconds(300 + secondsAfterExpiry);
         assertThrows(IllegalStateException.class,
                 () -> group.validateReadyPayment(List.of(reservation), afterExpiry));
 

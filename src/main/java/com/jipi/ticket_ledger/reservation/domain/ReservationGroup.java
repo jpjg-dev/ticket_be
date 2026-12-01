@@ -84,8 +84,8 @@ public class ReservationGroup {
             throw new IllegalStateException("결제 대기 중인 예매만 결제를 시작할 수 있습니다.");
         }
 
-        // 검증만 한다. 만료 전이는 스케줄러(ReservationExpirationTransactionService.expireGroup) 전담이라
-        // 여기서 만료시키면 만료 금지 가드(PaymentStatus.blocksReservationExpiry)를 우회하는 경로가 된다.
+        // 검증만 하고 상태는 바꾸지 않는다. 만료 전이는 스케줄러(ReservationExpirationTransactionService.expireGroup,
+        // 만료 금지 가드 적용) 전담이다. 예전에는 여기서 메모리상 만료시킨 뒤 예외로 롤백돼 무해했는데, 롤백에 기대지 않게 한다.
         if (isExpiredAt(now)) {
             throw new IllegalStateException("예매 시간이 만료되어 결제를 시작할 수 없습니다.");
         }
