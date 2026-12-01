@@ -123,13 +123,11 @@ class PaymentServiceTest {
                 queryService,
                 reservationGroupId -> "reservation-group-" + reservationGroupId + "-test",
                 clock
-        );
-        PaymentFailureService failureService = new PaymentFailureService(queryService, clock);
+        );
         PaymentViewQueryService viewQueryService = new PaymentViewQueryService(queryService);
         paymentService = new PaymentService(
                 preparationService,
-                queryService,
-                failureService,
+                queryService,
                 viewQueryService,
                 confirmService,
                 cancelService
@@ -363,55 +361,7 @@ class PaymentServiceTest {
         assertEquals(ReservationStatus.PENDING, reservation.getStatus());
         assertEquals(SeatStatus.HELD, reservation.getSeat().getStatus());
     }
-
-    @Test
-    @DisplayName("failPayment: 만료 전 실패면 결제만 FAILED로 변경되고 예약/좌석은 유지된다")
-    void failPaymentSuccessNotExpired() {
-        Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
-        Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-4");
-
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
-        stubReservationsForPayment(payment, reservation);
-
-        paymentService.failPayment(1L);
-
-        assertEquals(PaymentStatus.FAILED, payment.getStatus());
-        assertEquals(ReservationGroupStatus.PENDING, reservation.getReservationGroup().getStatus());
-        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
-        assertEquals(SeatStatus.HELD, reservation.getSeat().getStatus());
-    }
-
-    @Test
-    @DisplayName("failPayment: 만료 후 실패면 예약 만료 및 좌석 복구가 수행된다")
-    void failPaymentWhenExpired() {
-        Reservation reservation = createPendingReservationWithHeldSeat(NOW.minusSeconds(60));
-        Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-5");
-
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
-        stubReservationsForPayment(payment, reservation);
-
-        paymentService.failPayment(1L);
-
-        assertEquals(PaymentStatus.FAILED, payment.getStatus());
-        assertEquals(ReservationGroupStatus.EXPIRED, reservation.getReservationGroup().getStatus());
-        assertEquals(ReservationStatus.EXPIRED, reservation.getStatus());
-        assertEquals(SeatStatus.AVAILABLE, reservation.getSeat().getStatus());
-    }
-
-    @Test
-    @DisplayName("failPayment: READY 상태가 아니면 예외가 발생한다")
-    void failPaymentWhenNotReady() {
-        Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
-        Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-6");
-        payment.confirming(NOW);
-        payment.approve("pay-key-2", "CARD", "DONE", NOW);
-
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
-        stubReservationsForPayment(payment, reservation);
-
-        assertThrows(IllegalStateException.class, () -> paymentService.failPayment(1L));
-    }
-
+
     @Test
     @DisplayName("cancelPayment: APPROVED 결제를 취소하면 예약/좌석이 함께 복구된다")
     void cancelPaymentSuccess(CapturedOutput output) {
@@ -531,15 +481,7 @@ class PaymentServiceTest {
         assertEquals(ReservationStatus.CANCELED, reservation.getStatus());
         assertEquals(SeatStatus.AVAILABLE, reservation.getSeat().getStatus());
     }
-
-    @Test
-    @DisplayName("결제를 찾을 수 없으면 EntityNotFoundException이 발생한다")
-    void paymentNotFound() {
-        when(paymentRepository.findById(404L)).thenReturn(Optional.empty());
-
-        assertThrows(EntityNotFoundException.class, () -> paymentService.failPayment(404L));
-    }
-
+
     @Test
     @DisplayName("getPaymentStatus: paymentId로 현재 결제 상태를 조회한다")
     void getPaymentStatusSuccess() {
