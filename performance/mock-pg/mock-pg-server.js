@@ -3,7 +3,12 @@ const http = require("node:http");
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 18080;
 
-function createMockPgServer() {
+// delayMs: 승인 200 응답 전에 기다릴 시간(ms). 실제 PG 지연을 흉내 내 OSIV·커넥션 점유를 비교할 때 쓴다.
+// 기본 0 이면 기존 동작과 같다. 이 Mock 은 승인 엔드포인트만 제공하므로 지연도 승인에만 적용된다.
+function createMockPgServer({ delayMs = 0 } = {}) {
+  if (!Number.isInteger(delayMs) || delayMs < 0) {
+    throw new Error(`delayMs must be a non-negative integer: ${delayMs}`);
+  }
   const approvalByIdempotencyKey = new Map();
 
   return http.createServer(async (request, response) => {
@@ -21,6 +26,7 @@ function createMockPgServer() {
 
       const existingApproval = approvalByIdempotencyKey.get(idempotencyKey);
       if (existingApproval) {
+        await delay(delayMs);
         sendJson(response, 200, existingApproval);
         return;
       }
@@ -41,6 +47,7 @@ function createMockPgServer() {
       };
 
       approvalByIdempotencyKey.set(idempotencyKey, approval);
+      await delay(delayMs);
       sendJson(response, 200, approval);
       return;
     }
@@ -73,6 +80,22 @@ async function readJsonBody(request) {
   }
 }
 
+function delay(ms) {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+// 환경 변수 MOCK_PG_DELAY_MS 해석. 비어 있으면 0, 음수·소수·문자는 기동 시 거부한다.
+function parseDelayMs(rawValue) {
+  if (rawValue === undefined || rawValue === "") {
+    return 0;
+  }
+  const parsed = Number(rawValue);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(`MOCK_PG_DELAY_MS must be a non-negative integer: ${rawValue}`);
+  }
+  return parsed;
+}
+
 function sendJson(response, statusCode, body) {
   response.writeHead(statusCode, { "Content-Type": "application/json" });
   response.end(JSON.stringify(body));
@@ -81,12 +104,12 @@ function sendJson(response, statusCode, body) {
 if (require.main === module) {
   const host = process.env.MOCK_PG_HOST || DEFAULT_HOST;
   const port = Number(process.env.MOCK_PG_PORT || DEFAULT_PORT);
-  const server = createMockPgServer();
+  const delayMs = parseDelayMs(process.env.MOCK_PG_DELAY_MS);
+  const server = createMockPgServer({ delayMs });
 
   server.listen(port, host, () => {
-    console.log(`Mock PG listening on http://${host}:${port}`);
+    console.log(`Mock PG listening on http://${host}:${port} (confirm delay ${delayMs}ms)`);
   });
 }
 
-module.exports = { createMockPgServer };
-
+module.exports = { createMockPgServer, parseDelayMs };
