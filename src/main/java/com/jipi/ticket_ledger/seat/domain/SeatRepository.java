@@ -36,7 +36,9 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
     @Query("select s from Seat s where s.id in :seatIds order by s.id asc")
     List<Seat> findAllByIdInForUpdate(@Param("seatIds") Collection<Long> seatIds);
 
-    @Query("select s from Seat s where s.id in :seatIds order by s.id asc")
+    // 예약 생성(낙관적 경로)용. 회차·공연을 함께 읽어 예매 오픈·회차 시작 검증의 지연 로딩 2회를 없앤다.
+    // 비관적 락 폴백(findAllByIdInForUpdate)은 FOR UPDATE 가 join 된 회차·공연 행까지 잠그므로 join fetch 하지 않는다.
+    @Query("select s from Seat s join fetch s.schedule sc join fetch sc.event where s.id in :seatIds order by s.id asc")
     List<Seat> findAllByIdInOrderByIdAsc(@Param("seatIds") Collection<Long> seatIds);
 
     // 회차의 전체 좌석 배치. 상태와 무관하게 모든 좌석을 id 순으로 돌려준다(클라이언트가 같은 순서로 그린다).

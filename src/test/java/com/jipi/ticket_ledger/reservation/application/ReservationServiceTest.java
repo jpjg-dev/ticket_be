@@ -75,7 +75,7 @@ class ReservationServiceTest {
         User user = createUser();
         Seat seat = createSeat();
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.getReferenceById(1L)).thenReturn(user);
         when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L))).thenReturn(List.of(seat));
         when(reservationGroupRepository.save(any(ReservationGroup.class))).thenAnswer(invocation -> {
             ReservationGroup reservationGroup = invocation.getArgument(0);
@@ -106,7 +106,7 @@ class ReservationServiceTest {
         Seat seat1 = createSeat();
         Seat seat2 = createSeat();
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.getReferenceById(1L)).thenReturn(user);
         when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L, 20L))).thenReturn(List.of(seat1, seat2));
         when(reservationGroupRepository.save(any(ReservationGroup.class))).thenAnswer(invocation -> {
             ReservationGroup reservationGroup = invocation.getArgument(0);
@@ -121,21 +121,24 @@ class ReservationServiceTest {
     }
 
     @Test
-    @DisplayName("createReservation: 사용자가 없으면 예외가 발생한다")
-    void createReservationUserNotFound() {
-        when(userRepository.findById(anyLong())).thenReturn(Optional.empty());
+    @DisplayName("createReservation: 사용자는 인증 필터가 확인했으므로 SELECT 하지 않고 참조(getReferenceById)만 쓴다")
+    void createReservationUsesUserReferenceWithoutSelect() {
+        User user = createUser();
+        Seat seat = createSeat();
+        when(userRepository.getReferenceById(1L)).thenReturn(user);
+        when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L))).thenReturn(List.of(seat));
+        when(reservationGroupRepository.save(any(ReservationGroup.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        assertThrows(EntityNotFoundException.class,
-                () -> reservationService.createReservation(1L, 1L, List.of(10L)));
+        reservationService.createReservation(1L, 1L, List.of(10L));
 
-        verify(seatRepository, never()).findAllByIdInOrderByIdAsc(any());
-        verify(reservationRepository, never()).saveAll(any());
+        verify(userRepository).getReferenceById(1L);
+        verify(userRepository, never()).findById(any());
     }
 
     @Test
     @DisplayName("createReservation: 좌석이 없으면 예외가 발생한다")
     void createReservationSeatNotFound() {
-        when(userRepository.findById(1L)).thenReturn(Optional.of(createUser()));
+        when(userRepository.getReferenceById(1L)).thenReturn(createUser());
         when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L))).thenReturn(List.of());
 
         assertThrows(EntityNotFoundException.class,
@@ -151,7 +154,7 @@ class ReservationServiceTest {
         Seat seat = createSeat();
         seat.hold();
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.getReferenceById(1L)).thenReturn(user);
         when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L))).thenReturn(List.of(seat));
         when(reservationGroupRepository.save(any(ReservationGroup.class))).thenAnswer(invocation -> {
             ReservationGroup reservationGroup = invocation.getArgument(0);
@@ -171,7 +174,7 @@ class ReservationServiceTest {
         User user = createUser();
         Seat seat = createSeatWithBookingOpenAt(LocalDateTime.now().plusMinutes(10));
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.getReferenceById(1L)).thenReturn(user);
         when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L))).thenReturn(List.of(seat));
         lenient().when(reservationGroupRepository.save(any(ReservationGroup.class))).thenAnswer(invocation -> {
             ReservationGroup reservationGroup = invocation.getArgument(0);
@@ -193,7 +196,7 @@ class ReservationServiceTest {
         User user = createUser();
         Seat seat = createSeatWithStartAt(LocalDateTime.now().minusMinutes(1));
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.getReferenceById(1L)).thenReturn(user);
         when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L))).thenReturn(List.of(seat));
         lenient().when(reservationGroupRepository.save(any(ReservationGroup.class))).thenAnswer(invocation -> {
             ReservationGroup reservationGroup = invocation.getArgument(0);
@@ -215,7 +218,7 @@ class ReservationServiceTest {
         User user = createUser();
         Seat seat = createSeatWithStartAt(LocalDateTime.now().plusHours(1));
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.getReferenceById(1L)).thenReturn(user);
         when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L))).thenReturn(List.of(seat));
         when(reservationGroupRepository.save(any(ReservationGroup.class))).thenAnswer(invocation -> {
             ReservationGroup reservationGroup = invocation.getArgument(0);

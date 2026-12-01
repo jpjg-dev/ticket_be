@@ -9,8 +9,6 @@ import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroupStatus;
 import com.jipi.ticket_ledger.reservation.domain.ReservationRepository;
 import com.jipi.ticket_ledger.user.application.model.ResponseMyPageDTO;
-import com.jipi.ticket_ledger.user.domain.UserRepository;
-import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -24,24 +22,18 @@ import java.util.List;
 @Slf4j
 public class MyPageQueryService {
 
-    private final UserRepository userRepository;
     private final ReservationRepository reservationRepository;
     private final PaymentRepository paymentRepository;
     private final MyPageResponseMapper responseMapper;
 
     @Transactional(readOnly = true)
     public ResponseMyPageDTO getUserInfo(Long userId, Long principalUserId) {
-        // 소유자 비교를 존재 확인보다 먼저 한다. 반대 순서면 타인 id 에 대해 404/403 이 갈려 존재하는 사용자 id 를 열거할 수 있다.
-        // 불일치는 결제 쪽과 같은 403(ForbiddenAccessException)으로 통일한다.
+        // 본인 것만 조회한다. 불일치는 결제 쪽과 같은 403(ForbiddenAccessException) — 존재 여부와 무관하게 같은 응답이라
+        // 사용자 id 를 열거할 수 없다. 본인(principal)은 인증 필터가 존재·ACTIVE 를 이미 확인했으므로 존재 확인 쿼리는 두지 않는다.
         if (!userId.equals(principalUserId)) {
             log.warn("event={} requestedUserId={} principalUserId={} reason={}",
                     LogEvents.USER_MYPAGE_REJECT, userId, principalUserId, "FORBIDDEN_MYPAGE_ACCESS");
             throw new ForbiddenAccessException("잘못된 접근 입니다.");
-        }
-        if (!userRepository.existsById(userId)) {
-            log.warn("event={} requestedUserId={} principalUserId={} reason={}",
-                    LogEvents.USER_MYPAGE_REJECT, userId, principalUserId, "USER_NOT_FOUND");
-            throw new EntityNotFoundException("일치하는 사용자가 없습니다.");
         }
 
         List<Reservation> reservations = reservationRepository.findByReservationGroupUserIdAndReservationGroupStatusIn(

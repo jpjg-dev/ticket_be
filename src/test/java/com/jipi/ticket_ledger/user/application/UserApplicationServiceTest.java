@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -100,7 +101,6 @@ class UserApplicationServiceTest {
         ReservationFixture approvedFixture = createConfirmedReservationFixture(user, 10L, 100L, "A-1", "A-2");
         ReservationFixture canceledFixture = createCanceledReservationFixture(user, 20L, 200L, "B-1");
 
-        when(userRepository.existsById(1L)).thenReturn(true);
         when(reservationRepository.findByReservationGroupUserIdAndReservationGroupStatusIn(
                 eq(1L),
                 eq(List.of(ReservationGroupStatus.CONFIRMED, ReservationGroupStatus.CANCELED)),
@@ -146,7 +146,6 @@ class UserApplicationServiceTest {
         User user = createUser(1L, "user@test.com", "테스터");
         ReservationFixture cancelingFixture = createCancelingReservationFixture(user, 30L, 300L, "C-1");
 
-        when(userRepository.existsById(1L)).thenReturn(true);
         when(reservationRepository.findByReservationGroupUserIdAndReservationGroupStatusIn(
                 eq(1L),
                 eq(List.of(ReservationGroupStatus.CONFIRMED, ReservationGroupStatus.CANCELED)),
@@ -172,7 +171,6 @@ class UserApplicationServiceTest {
         ReservationFixture reviewFixture = createCancelingReservationFixture(user, 40L, 400L, "D-1");
         reviewFixture.payment().holdForCancelReview(com.jipi.ticket_ledger.payment.domain.PaymentReviewReason.PG_RESPONSE_MISMATCH);
 
-        when(userRepository.existsById(1L)).thenReturn(true);
         when(reservationRepository.findByReservationGroupUserIdAndReservationGroupStatusIn(
                 eq(1L),
                 eq(List.of(ReservationGroupStatus.CONFIRMED, ReservationGroupStatus.CANCELED)),
@@ -192,25 +190,12 @@ class UserApplicationServiceTest {
     }
 
     @Test
-    @DisplayName("getUserInfo: 존재하지 않는 userId면 예외가 발생한다")
-    void getUserInfoUserNotFound() {
-        when(userRepository.existsById(404L)).thenReturn(false);
-
-        assertThrows(EntityNotFoundException.class, () -> myPageQueryService.getUserInfo(404L, 404L));
-        verify(reservationRepository, never()).findByReservationGroupUserIdAndReservationGroupStatusIn(
-                eq(404L),
-                eq(List.of(ReservationGroupStatus.CONFIRMED, ReservationGroupStatus.CANCELED)),
-                eq(Sort.by(Sort.Direction.DESC, "id"))
-        );
-    }
-
-    @Test
     @DisplayName("getUserInfo: 다른 사용자의 마이페이지는 존재 여부와 무관하게 403(ForbiddenAccessException) — id 열거 차단")
     void getUserInfoForbiddenOtherUser() {
         assertThrows(ForbiddenAccessException.class, () -> myPageQueryService.getUserInfo(2L, 1L));
         // 없는 사용자 id 여도 404 가 아니라 같은 403 이다(존재 확인보다 소유자 비교가 먼저).
         assertThrows(ForbiddenAccessException.class, () -> myPageQueryService.getUserInfo(404L, 1L));
-        verify(userRepository, never()).existsById(any());
+        verifyNoInteractions(reservationRepository, paymentRepository);
         verify(paymentRepository, never()).findByReservationGroupUserIdAndStatusIn(
                 eq(2L),
                 eq(MYPAGE_PAYMENT_STATUSES),

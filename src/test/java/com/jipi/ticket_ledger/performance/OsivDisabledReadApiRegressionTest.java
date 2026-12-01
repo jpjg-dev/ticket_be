@@ -51,8 +51,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+// open-in-view 는 여기서 덮어쓰지 않는다 — application.yaml 의 spring.jpa.open-in-view=false 를 그대로 읽어
+// assertOsivDisabled 가 운영 설정을 지킨다(켜면 결제 tx2 가 낡은 엔티티로 덮어쓰는 위험, PaymentServiceIntegrationTest.confirmTx2*).
 @SpringBootTest(properties = {
-        "spring.jpa.open-in-view=false",
         "spring.jpa.properties.hibernate.generate_statistics=true",
         "spring.jpa.properties.hibernate.session.events.log=false"
 })
@@ -127,7 +128,7 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
                 .andExpect(jsonPath("$.id").value(fixture.userId()))
                 .andExpect(jsonPath("$.email").value(fixture.email()));
 
-        performWithSqlLimit(get("/api/v1/users/{userId}", fixture.userId()), 4)
+        performWithSqlLimit(get("/api/v1/users/{userId}", fixture.userId()), 3)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reservations[0].reservationGroupId")
                         .value(fixture.confirmedGroupId()))
@@ -186,7 +187,7 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
         statistics.clear();
         ResultActions result = mockMvc.perform(request.cookie(accessTokenCookie));
         long actualStatements = statistics.getPrepareStatementCount();
-        System.out.println("OSIV_SQL_COUNT request=" + request + " statements=" + actualStatements);
+        System.out.println("OSIV_SQL_COUNT uri=" + result.andReturn().getRequest().getRequestURI() + " statements=" + actualStatements);
         assertTrue(actualStatements <= maximumStatements,
                 () -> "Expected at most " + maximumStatements + " SQL statements but executed " + actualStatements);
         return result;
