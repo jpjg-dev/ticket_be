@@ -15,6 +15,13 @@ spring:
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
 
+  jpa:
+    # OSIV 끔. 켜면 요청 전체가 한 영속성 컨텍스트를 공유해, 결제 승인·취소의 tx1 → (락 밖) PG 호출 → tx2 에서
+    # tx2 의 FOR UPDATE 재조회가 tx1 시점의 낡은 엔티티를 돌려준다(그 사이 다른 트랜잭션의 변경을 못 봄 —
+    # PaymentServiceIntegrationTest.confirmTx2ReadsStaleEntityWithOsiv). 커넥션도 응답 본문을 다 쓸 때까지 붙잡는다.
+    # 엔티티는 서비스 트랜잭션 밖(컨트롤러)으로 내보내지 않고, 필요한 연관은 트랜잭션 안에서 fetch 한다.
+    open-in-view: false
+
   data:
     redis:
       host: ${CACHE_REDIS_HOST}

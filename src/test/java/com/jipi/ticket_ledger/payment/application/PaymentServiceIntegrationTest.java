@@ -128,6 +128,9 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     private PlatformTransactionManager transactionManager;
 
     @Autowired
+    private jakarta.persistence.EntityManagerFactory entityManagerFactory;
+
+    @Autowired
     private CircuitBreakerRegistry circuitBreakerRegistry;
 
     private final Set<Long> paymentIds = new LinkedHashSet<>();
@@ -334,6 +337,66 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         assertThrows(ForbiddenAccessException.class,
                 () -> paymentPreparationService.readyPayment(fixture.reservationGroupId, fixture.userId + 999_999L));
         assertTrue(paymentRepository.findByReservationGroupId(fixture.reservationGroupId).isEmpty());
+    }
+
+    @Test
+    @DisplayName("OSIV 끔: tx1(CONFIRMING) 후 PG 호출 중 다른 트랜잭션이 CONFIRM_REVIEW 로 바꾸면 tx2 재확인이 이를 보고 승인하지 않는다")
+    void confirmTx2SeesConcurrentChangeWithoutOsiv() throws Exception {
+        PaymentStatus finalStatus = confirmWhileAnotherTransactionMovesToReview(false);
+
+        assertEquals(PaymentStatus.CONFIRM_REVIEW, finalStatus);
+    }
+
+    @Test
+    @DisplayName("OSIV 켬(재현 기록): 요청 동안 영속성 컨텍스트를 공유하면 tx2 의 FOR UPDATE 재조회가 tx1 시점의 낡은 엔티티를 돌려줘 CONFIRM_REVIEW 를 APPROVED 로 덮어쓴다")
+    void confirmTx2ReadsStaleEntityWithOsiv() throws Exception {
+        PaymentStatus finalStatus = confirmWhileAnotherTransactionMovesToReview(true);
+
+        // 운영 설정은 OSIV 를 끈다(spring.jpa.open-in-view=false). 이 테스트는 켰을 때의 위험을 근거로 남긴다.
+        assertEquals(PaymentStatus.APPROVED, finalStatus);
+    }
+
+    /**
+     * 결제 승인(tx1 → PG 호출 → tx2) 도중, PG 호출 시점에 다른 스레드·트랜잭션이 결제를 CONFIRM_REVIEW 로 바꾼다.
+     * osiv=true 면 OpenEntityManagerInViewInterceptor 와 똑같이 호출 스레드에 EntityManager 를 바인딩해
+     * tx1·tx2 가 한 영속성 컨텍스트를 공유하게 한다. 반환값은 DB 의 최종 결제 상태.
+     */
+    private PaymentStatus confirmWhileAnotherTransactionMovesToReview(boolean osiv) throws Exception {
+        Fixture fixture = createPendingReservationFixture(false);
+        Payment ready = paymentPreparationService.readyPayment(fixture.reservationGroupId, fixture.userId);
+        paymentIds.add(ready.getId());
+        int totalAmountWithVat = amountWithVat(ready.getAmount());
+
+        ExecutorService other = Executors.newSingleThreadExecutor();
+        try {
+            when(paymentGateway.confirm(anyString(), anyString(), anyInt(), anyString())).thenAnswer(invocation -> {
+                // tx1 은 이미 CONFIRMING 을 커밋했다. 별도 스레드(별도 EntityManager)에서 보정·관리자 경로처럼 상태를 바꾼다.
+                other.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                        paymentRepository.findById(ready.getId()).orElseThrow()
+                                .holdForConfirmReview(PaymentReviewReason.PG_RESPONSE_MISMATCH))).get(10, TimeUnit.SECONDS);
+                return new TossConfirmResponse("pay-key-osiv", ready.getOrderId(), "DONE", "CARD", totalAmountWithVat, "KRW");
+            });
+
+            jakarta.persistence.EntityManager boundEntityManager = null;
+            if (osiv) {
+                boundEntityManager = entityManagerFactory.createEntityManager();
+                org.springframework.transaction.support.TransactionSynchronizationManager.bindResource(
+                        entityManagerFactory, new org.springframework.orm.jpa.EntityManagerHolder(boundEntityManager));
+            }
+            try {
+                paymentConfirmService.confirm("pay-key-osiv", ready.getOrderId(), totalAmountWithVat);
+            } catch (IllegalStateException expectedWithoutOsiv) {
+                // tx2 가 락 후 재확인에서 CONFIRMING 이 아님을 보면 "승인 진행 중인 결제만 확정할 수 있습니다." 로 거절한다.
+            } finally {
+                if (osiv) {
+                    org.springframework.transaction.support.TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+                    boundEntityManager.close();
+                }
+            }
+        } finally {
+            other.shutdownNow();
+        }
+        return paymentRepository.findById(ready.getId()).orElseThrow().getStatus();
     }
 
     @Test
