@@ -91,6 +91,10 @@ test("parseDelayMs defaults to 0 and rejects invalid values", () => {
   assert.throws(() => parseDelayMs("-1"));
   assert.throws(() => parseDelayMs("1.5"));
   assert.throws(() => parseDelayMs("abc"));
+  assert.throws(() => parseDelayMs(" "));
+  assert.throws(() => parseDelayMs("0x10"));
+  assert.throws(() => parseDelayMs("1e3"));
+  assert.throws(() => parseDelayMs("2147483648"));
 });
 
 test("createMockPgServer rejects an invalid delay", () => {

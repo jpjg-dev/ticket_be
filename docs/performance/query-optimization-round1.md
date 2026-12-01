@@ -16,6 +16,7 @@ OSIV가 켜져 있으면 HTTP 요청 전체가 한 영속성 컨텍스트를 공
 - **재현(OSIV 켬):** PG 호출 도중 다른 트랜잭션이 결제를 `CONFIRM_REVIEW`로 바꿨는데, tx2는 낡은 `CONFIRMING`을 보고 `APPROVED`로 덮어썼습니다(`confirmTx2ReadsStaleEntityWithOsiv`). 보정·관리자 경로와 경합하면 결제 상태가 틀어지는 버그 근거입니다. 취소(tx1 `CANCELING` → PG → tx2)도 같은 구조입니다.
 - **OSIV 끔:** tx2가 바뀐 상태를 보고 "승인 진행 중인 결제만 확정할 수 있습니다"로 거절해 `CONFIRM_REVIEW`가 유지됩니다(`confirmTx2SeesConcurrentChangeWithoutOsiv`).
 - 끈 뒤 전체 테스트에서 `LazyInitializationException`은 없었습니다. 엔티티는 서비스 트랜잭션 밖으로 내보내지 않습니다.
+- 부하에서 커넥션 점유 차이(PG 지연 0/500ms × OSIV on/off)는 [OSIV on/off 커넥션 점유 E2E 비교](osiv-connection-hold-comparison.md)에 있습니다.
 
 ## P2 예약 생성
 
