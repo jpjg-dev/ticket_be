@@ -156,7 +156,7 @@ public class PaymentCancelTransactionService {
 
         return switch (decision.action()) {
             case FINALIZE -> {
-                List<Reservation> reservations = getReservationsForPayment(payment);
+                List<Reservation> reservations = ReservationRepository.requireWithSeat(reservationRepository, payment.getReservationGroup().getId());
                 applyCancellation(payment, reservations);
                 paymentEventOutbox.append(PaymentEvent.canceled(payment, eventSource));
                 log.info("event={} orderId={} paymentId={} reservationGroupId={} reason={} pgStatus={} paymentKeyMasked={}",
@@ -208,12 +208,4 @@ public class PaymentCancelTransactionService {
                 false
         );
     }
-
-    private List<Reservation> getReservationsForPayment(Payment payment) {
-        List<Reservation> reservations = reservationRepository.findByReservationGroupIdWithSeat(payment.getReservationGroup().getId());
-        if (reservations.isEmpty()) {
-            throw new EntityNotFoundException("예매를 찾을 수 없습니다.");
-        }
-        return reservations;
-    }
-}
+}
