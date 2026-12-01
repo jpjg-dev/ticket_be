@@ -2,7 +2,10 @@ package com.jipi.ticket_ledger.payment.application;
 
 import com.jipi.ticket_ledger.global.exception.ForbiddenAccessException;
 import com.jipi.ticket_ledger.global.log.LogEvents;
+import com.jipi.ticket_ledger.payment.application.model.PaymentStatusResult;
+import com.jipi.ticket_ledger.payment.application.model.ReadyPaymentResult;
 import com.jipi.ticket_ledger.payment.domain.Payment;
+import com.jipi.ticket_ledger.payment.domain.PaymentAmount;
 import com.jipi.ticket_ledger.payment.domain.PaymentRepository;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationRepository;
@@ -53,5 +56,46 @@ public class PaymentQueryService {
     @Transactional(readOnly = true)
     public List<Reservation> getReservations(Long reservationGroupId) {
         return ReservationRepository.requireWithSeat(reservationRepository, reservationGroupId);
+    }
+
+    /** 결제 준비 응답(금액·주문명). 소유자 검증은 호출 측(준비 유스케이스)이 이미 했다. */
+    @Transactional(readOnly = true)
+    public ReadyPaymentResult getReadyPaymentResult(Long paymentId) {
+        Payment payment = getPayment(paymentId);
+        List<Reservation> reservations = getReservations(payment);
+        Reservation first = reservations.getFirst();
+        PaymentAmount amount = payment.paymentAmount();
+        String orderName = first.getSeat().getSchedule().getEvent().getTitle()
+                + " " + first.getSeat().getSeatNumber()
+                + (reservations.size() > 1 ? " 외 " + (reservations.size() - 1) + "석" : "");
+
+        return new ReadyPaymentResult(
+                payment.getId(), payment.getOrderId(), amount.totalAmount(), amount.seatTotalAmount(),
+                amount.vatAmount(), orderName, payment.getCurrency()
+        );
+    }
+
+    /** 결제 상태 응답. 소유자 검증은 호출 측이 이미 한 경우에만 쓴다(승인 직후). */
+    @Transactional(readOnly = true)
+    public PaymentStatusResult getPaymentStatusResult(Long paymentId) {
+        return toPaymentStatusResult(getPayment(paymentId));
+    }
+
+    /** 결제 상태 응답. 소유자가 아니면 403. */
+    @Transactional(readOnly = true)
+    public PaymentStatusResult getPaymentStatusResult(Long paymentId, Long requesterUserId) {
+        Payment payment = getPayment(paymentId);
+        if (!Objects.equals(payment.getReservationGroup().getUser().getId(), requesterUserId)) {
+            throw new ForbiddenAccessException("잘못된 접근 입니다.");
+        }
+        return toPaymentStatusResult(payment);
+    }
+
+    private PaymentStatusResult toPaymentStatusResult(Payment payment) {
+        Reservation reservation = getReservations(payment).getFirst();
+        return new PaymentStatusResult(
+                payment.getId(), payment.getOrderId(), payment.getStatus(),
+                reservation.getStatus(), reservation.getSeat().getStatus()
+        );
     }
 }

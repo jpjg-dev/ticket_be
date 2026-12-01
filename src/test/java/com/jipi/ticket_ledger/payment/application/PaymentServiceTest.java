@@ -86,6 +86,9 @@ class PaymentServiceTest {
     private ReservationGroupRepository reservationGroupRepository;
 
     private PaymentService paymentService;
+    private PaymentPreparationService paymentPreparationService;
+    private PaymentConfirmService paymentConfirmService;
+    private PaymentQueryService paymentQueryService;
 
     private static final Long OWNER_ID = 100L;
     private static final Instant NOW = Instant.parse("2026-09-09T00:00:00Z");
@@ -103,7 +106,7 @@ class PaymentServiceTest {
             Supplier<?> action = invocation.getArgument(0);
             return action.get();
         });
-        PaymentConfirmService confirmService =
+        paymentConfirmService =
                 new PaymentConfirmService(paymentGateway, paymentGatewayCircuitState, transactionService);
         PaymentCancelTransactionService cancelTransactionService =
                 new PaymentCancelTransactionService(
@@ -116,22 +119,15 @@ class PaymentServiceTest {
                 new PaymentRecoveryMetrics(new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
         PaymentCancelService cancelService =
                 new PaymentCancelService(paymentGateway, cancelTransactionService, recoveryMetrics);
-        PaymentQueryService queryService = new PaymentQueryService(paymentRepository, reservationRepository);
-        PaymentPreparationService preparationService = new PaymentPreparationService(
+        paymentQueryService = new PaymentQueryService(paymentRepository, reservationRepository);
+        paymentPreparationService = new PaymentPreparationService(
                 paymentRepository,
                 reservationGroupRepository,
-                queryService,
+                paymentQueryService,
                 reservationGroupId -> "reservation-group-" + reservationGroupId + "-test",
                 clock
-        );
-        PaymentViewQueryService viewQueryService = new PaymentViewQueryService(queryService);
-        paymentService = new PaymentService(
-                preparationService,
-                queryService,
-                viewQueryService,
-                confirmService,
-                cancelService
         );
+        paymentService = new PaymentService(paymentPreparationService, paymentQueryService, paymentConfirmService, cancelService);
     }
 
     @Test
@@ -145,7 +141,7 @@ class PaymentServiceTest {
         when(reservationRepository.findByReservationGroupIdWithSeat(1L)).thenReturn(List.of(reservation));
         when(paymentRepository.findByReservationGroupIdForUpdate(1L)).thenReturn(Optional.of(existingPayment));
 
-        Payment readyPayment = paymentService.readyPayment(1L, OWNER_ID);
+        Payment readyPayment = paymentPreparationService.readyPayment(1L, OWNER_ID);
 
         assertSame(existingPayment, readyPayment);
         InOrder lockOrder = inOrder(paymentRepository, reservationGroupRepository);
@@ -170,7 +166,7 @@ class PaymentServiceTest {
         when(paymentRepository.save(org.mockito.ArgumentMatchers.any(Payment.class)))
                 .thenThrow(new DataIntegrityViolationException("unique constraint"));
 
-        Payment readyPayment = paymentService.readyPayment(1L, OWNER_ID);
+        Payment readyPayment = paymentPreparationService.readyPayment(1L, OWNER_ID);
 
         assertSame(existingPayment, readyPayment);
     }
@@ -186,7 +182,7 @@ class PaymentServiceTest {
         when(paymentGateway.confirm("pay-key-1", "order-confirm-1", 11000, "confirm:order-confirm-1"))
                 .thenReturn(new TossConfirmResponse("pay-key-1", "order-confirm-1", "DONE", "CARD", 11000, "KRW"));
 
-        Payment confirmed = paymentService.confirmPayment("pay-key-1", "order-confirm-1", 11000);
+        Payment confirmed = paymentConfirmService.confirm("pay-key-1", "order-confirm-1", 11000);
 
         assertEquals(PaymentStatus.APPROVED, confirmed.getStatus());
         assertEquals(ReservationGroupStatus.CONFIRMED, reservation.getReservationGroup().getStatus());
@@ -228,7 +224,7 @@ class PaymentServiceTest {
         stubReservationsForPayment(payment, reservation);
 
         assertThrows(IllegalStateException.class,
-                () -> paymentService.confirmPayment("pay-key-2", "order-confirm-2", 10000));
+                () -> paymentConfirmService.confirm("pay-key-2", "order-confirm-2", 10000));
 
         assertEquals(PaymentStatus.READY, payment.getStatus());
         assertEquals(ReservationGroupStatus.PENDING, reservation.getReservationGroup().getStatus());
@@ -251,7 +247,7 @@ class PaymentServiceTest {
         when(paymentRepository.findByOrderId("order-confirm-3")).thenReturn(Optional.of(payment));
         stubReservationsForPayment(payment, reservation);
 
-        Payment confirmed = paymentService.confirmPayment("pay-key-3", "order-confirm-3", 11000);
+        Payment confirmed = paymentConfirmService.confirm("pay-key-3", "order-confirm-3", 11000);
 
         assertSame(payment, confirmed);
         verify(paymentGateway, never()).confirm(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyString());
@@ -268,7 +264,7 @@ class PaymentServiceTest {
         stubReservationsForPayment(payment, reservation);
 
         assertThrows(IllegalStateException.class,
-                () -> paymentService.confirmPayment("pay-key-failed", "order-confirm-failed", 11000));
+                () -> paymentConfirmService.confirm("pay-key-failed", "order-confirm-failed", 11000));
 
         assertEquals(PaymentStatus.FAILED, payment.getStatus());
         verify(paymentGateway, never()).confirm(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyString());
@@ -285,7 +281,7 @@ class PaymentServiceTest {
         stubReservationsForPayment(payment, reservation);
 
         assertThrows(IllegalStateException.class,
-                () -> paymentService.confirmPayment("pay-key-invalid-reservation", "order-confirm-invalid-reservation", 11000));
+                () -> paymentConfirmService.confirm("pay-key-invalid-reservation", "order-confirm-invalid-reservation", 11000));
 
         assertEquals(PaymentStatus.READY, payment.getStatus());
         assertEquals(ReservationStatus.CANCELED, reservation.getStatus());
@@ -312,7 +308,7 @@ class PaymentServiceTest {
                         "KRW"
                 ));
 
-        Payment confirmed = paymentService.confirmPayment("pay-key-4", "order-confirm-4", 11000);
+        Payment confirmed = paymentConfirmService.confirm("pay-key-4", "order-confirm-4", 11000);
 
         assertEquals(PaymentStatus.APPROVED, confirmed.getStatus());
         assertEquals(ReservationGroupStatus.CONFIRMED, reservation.getReservationGroup().getStatus());
@@ -332,7 +328,7 @@ class PaymentServiceTest {
                         "외부 결제 서비스를 일시적으로 사용할 수 없습니다.", 30, null));
 
         assertThrows(PaymentGatewayTemporarilyUnavailableException.class,
-                () -> paymentService.confirmPayment("pay-key-open", "order-open-admission", 11000));
+                () -> paymentConfirmService.confirm("pay-key-open", "order-open-admission", 11000));
 
         assertEquals(PaymentStatus.READY, payment.getStatus());
         assertEquals(ReservationStatus.PENDING, reservation.getStatus());
@@ -355,13 +351,13 @@ class PaymentServiceTest {
                 .thenThrow(new PaymentGatewayException("lookup unresolved"));
 
         assertThrows(PaymentGatewayException.class,
-                () -> paymentService.confirmPayment("pay-key-race", "order-open-race", 11000));
+                () -> paymentConfirmService.confirm("pay-key-race", "order-open-race", 11000));
 
         assertEquals(PaymentStatus.CONFIRMING, payment.getStatus());
         assertEquals(ReservationStatus.PENDING, reservation.getStatus());
         assertEquals(SeatStatus.HELD, reservation.getSeat().getStatus());
     }
-
+
     @Test
     @DisplayName("cancelPayment: APPROVED 결제를 취소하면 예약/좌석이 함께 복구된다")
     void cancelPaymentSuccess(CapturedOutput output) {
@@ -481,16 +477,24 @@ class PaymentServiceTest {
         assertEquals(ReservationStatus.CANCELED, reservation.getStatus());
         assertEquals(SeatStatus.AVAILABLE, reservation.getSeat().getStatus());
     }
-
+
     @Test
-    @DisplayName("getPaymentStatus: paymentId로 현재 결제 상태를 조회한다")
+    @DisplayName("getPayment: 결제를 찾을 수 없으면 EntityNotFoundException(404)이 발생한다")
+    void paymentNotFound() {
+        when(paymentRepository.findById(404L)).thenReturn(Optional.empty());
+
+        assertThrows(EntityNotFoundException.class, () -> paymentQueryService.getPayment(404L));
+    }
+
+    @Test
+    @DisplayName("getPayment: paymentId로 현재 결제 상태를 조회한다")
     void getPaymentStatusSuccess() {
         Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
         Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-status-1", "KRW");
 
         when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
 
-        Payment found = paymentService.getPaymentStatus(1L);
+        Payment found = paymentQueryService.getPayment(1L);
 
         assertSame(payment, found);
     }

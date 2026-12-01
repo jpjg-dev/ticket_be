@@ -62,7 +62,8 @@ public class PaymentApiController {
                 throw e;
             }
             // 동기 재조회로 해소됐으면 그 상태를, 아직 PG가 응답 못 하면 CONFIRMING을 반환하고 보정 스케줄러에 위임한다.
-            return ConfirmPaymentResponse.from(paymentService.paymentStatusResult(result.paymentId()));
+            // 상태 조회 API 와 같은 진입점(소유자 확인 포함)을 쓴다 — 여기까지 왔다면 소유자 확인은 이미 통과했다.
+            return ConfirmPaymentResponse.from(paymentService.getPaymentStatusResult(result.paymentId(), userId));
         }
     }
 

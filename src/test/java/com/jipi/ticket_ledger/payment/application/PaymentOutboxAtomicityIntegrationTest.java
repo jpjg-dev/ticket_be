@@ -1,6 +1,7 @@
 package com.jipi.ticket_ledger.payment.application;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmService;
 import com.jipi.ticket_ledger.event.domain.Event;
 import com.jipi.ticket_ledger.event.domain.EventRepository;
 import com.jipi.ticket_ledger.event.domain.Schedule;
@@ -70,6 +71,12 @@ class PaymentOutboxAtomicityIntegrationTest extends PostgresTestContainerSupport
     private PaymentService paymentService;
 
     @Autowired
+    private PaymentPreparationService paymentPreparationService;
+
+    @Autowired
+    private PaymentConfirmService paymentConfirmService;
+
+    @Autowired
     private PaymentRepository paymentRepository;
 
     @Autowired
@@ -119,7 +126,7 @@ class PaymentOutboxAtomicityIntegrationTest extends PostgresTestContainerSupport
     @DisplayName("승인 Outbox 저장 실패 시 APPROVED 전이도 롤백하고 CONFIRMING을 유지한다")
     void approvalRollsBackWhenOutboxAppendFails() {
         Fixture fixture = createPendingFixture();
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId(), fixture.userId());
+        Payment ready = paymentPreparationService.readyPayment(fixture.reservationGroupId(), fixture.userId());
         paymentIds.add(ready.getId());
         int totalAmount = PaymentAmount.fromSeatTotalAmount(ready.getAmount()).totalAmount();
         insertConflictingOutbox(ready, "PaymentApproved");
@@ -135,7 +142,7 @@ class PaymentOutboxAtomicityIntegrationTest extends PostgresTestContainerSupport
                 ));
         assertThrows(
                 RuntimeException.class,
-                () -> paymentService.confirmPayment("pay-key-outbox-approval", ready.getOrderId(), totalAmount)
+                () -> paymentConfirmService.confirm("pay-key-outbox-approval", ready.getOrderId(), totalAmount)
         );
 
         assertEquals(PaymentStatus.CONFIRMING, paymentRepository.findById(ready.getId()).orElseThrow().getStatus());
@@ -155,7 +162,7 @@ class PaymentOutboxAtomicityIntegrationTest extends PostgresTestContainerSupport
     @DisplayName("취소 Outbox 저장 실패 시 CANCELED 전이도 롤백하고 CANCELING을 유지한다")
     void cancellationRollsBackWhenOutboxAppendFails() {
         Fixture fixture = createPendingFixture();
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId(), fixture.userId());
+        Payment ready = paymentPreparationService.readyPayment(fixture.reservationGroupId(), fixture.userId());
         paymentIds.add(ready.getId());
         int totalAmount = PaymentAmount.fromSeatTotalAmount(ready.getAmount()).totalAmount();
 
@@ -168,7 +175,7 @@ class PaymentOutboxAtomicityIntegrationTest extends PostgresTestContainerSupport
                         totalAmount,
                         "KRW"
                 ));
-        paymentService.confirmPayment("pay-key-outbox-cancel", ready.getOrderId(), totalAmount);
+        paymentConfirmService.confirm("pay-key-outbox-cancel", ready.getOrderId(), totalAmount);
         insertConflictingOutbox(ready, "PaymentCanceled");
 
         when(paymentGateway.cancel(

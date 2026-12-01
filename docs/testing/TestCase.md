@@ -147,13 +147,6 @@
 - [x] PG 승인 응답 금액/통화 불일치면 `IllegalStateException`을 반환합니다.
 - [x] PG 승인 응답 결제키/orderId/status 불일치면 `IllegalStateException`을 반환합니다.
 
-### `failPayment()`
-
-- [x] `READY -> FAILED`로 전이됩니다.
-- [x] group이 미만료면 `Reservation`/`Seat` 상태는 유지됩니다.
-- [x] group이 만료면 `ReservationGroup EXPIRED`, `Reservation EXPIRED`, `Seat AVAILABLE`로 전이됩니다.
-- [x] `READY`가 아니면 `IllegalStateException`을 반환합니다.
-
 ### `resolve()` (관리자 수동 확인 종결)
 
 - [x] `CONFIRM_REVIEW` → `Payment FAILED / ReservationGroup EXPIRED / Reservation EXPIRED / Seat AVAILABLE`, Outbox 이벤트 없음.
@@ -189,7 +182,7 @@
 - [x] 대상이 이미 `CANCELING`이 아니면 아무것도 하지 않습니다.
 - [x] 어떤 경로에서도 `CANCELING -> APPROVED` 되돌림은 발생하지 않습니다.
 
-### `getPaymentStatus()`
+### `PaymentQueryService.getPayment()`
 
 - [x] `paymentId`로 현재 결제 상태를 조회합니다.
 - [x] `Payment / Reservation / Seat` 상태를 함께 반환합니다.
