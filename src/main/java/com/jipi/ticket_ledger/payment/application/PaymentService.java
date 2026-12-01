@@ -22,8 +22,8 @@ public class PaymentService {
     private final PaymentConfirmService paymentConfirmService;
     private final PaymentCancelService paymentCancelService;
 
-    public Payment readyPayment(Long reservationGroupId) {
-        return paymentPreparationService.readyPayment(reservationGroupId);
+    public Payment readyPayment(Long reservationGroupId, Long requesterUserId) {
+        return paymentPreparationService.readyPayment(reservationGroupId, requesterUserId);
     }
 
     public ReadyPaymentResult readyPaymentResult(Long reservationGroupId, Long requesterUserId) {
@@ -43,12 +43,17 @@ public class PaymentService {
         return paymentViewQueryService.getPaymentStatus(paymentId, requesterUserId);
     }
 
-    // 내부 결제 전 검증로직
-    public Payment confirmPayment(String paymentKey, String orderId, Integer amount) {
+    // 승인 흐름 자체(소유자 검증 없음). 외부 진입점은 confirmPaymentResult 뿐이라 같은 패키지(테스트)에서만 쓰도록 닫아 둔다.
+    Payment confirmPayment(String paymentKey, String orderId, Integer amount) {
         return paymentConfirmService.confirm(paymentKey, orderId, amount);
     }
 
-    public PaymentStatusResult confirmPaymentResult(String paymentKey, String orderId, Integer amount) {
+    /**
+     * 결제 승인 API 진입점. 요청자가 주문(결제) 소유자인지 <b>가장 먼저</b> 확인한다 — 불일치면 403 이고,
+     * 승인 회로 진입·CONFIRMING 기록·PG 호출, 그리고 호출 측의 실패 후 동기 재조회 경로까지 아무것도 타지 않는다.
+     */
+    public PaymentStatusResult confirmPaymentResult(String paymentKey, String orderId, Integer amount, Long requesterUserId) {
+        paymentQueryService.verifyOrderOwner(orderId, requesterUserId);
         Payment payment = paymentConfirmService.confirm(paymentKey, orderId, amount);
         return paymentViewQueryService.getPaymentStatus(payment.getId());
     }

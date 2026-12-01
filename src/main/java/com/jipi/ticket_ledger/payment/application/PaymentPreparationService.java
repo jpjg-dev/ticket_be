@@ -28,11 +28,6 @@ public class PaymentPreparationService {
     private final Clock clock;
 
     @Transactional
-    public Payment readyPayment(Long reservationGroupId) {
-        return readyPayment(reservationGroupId, null);
-    }
-
-    @Transactional
     public Payment readyPayment(Long reservationGroupId, Long requesterUserId) {
         Payment lockedPayment = paymentRepository.findByReservationGroupIdForUpdate(reservationGroupId).orElse(null);
         ReservationGroup group = reservationGroupRepository.findByIdForUpdate(reservationGroupId)
@@ -64,7 +59,8 @@ public class PaymentPreparationService {
     }
 
     private void verifyOwner(ReservationGroup group, Long requesterUserId) {
-        if (requesterUserId != null && !Objects.equals(group.getUser().getId(), requesterUserId)) {
+        // 요청자 없이(null) 소유자 검증을 건너뛰는 경로는 두지 않는다.
+        if (requesterUserId == null || !Objects.equals(group.getUser().getId(), requesterUserId)) {
             throw new ForbiddenAccessException("잘못된 접근 입니다.");
         }
     }
