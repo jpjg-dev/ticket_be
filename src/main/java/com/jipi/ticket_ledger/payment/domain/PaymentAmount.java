@@ -9,6 +9,16 @@ public record PaymentAmount(
     private static final int ROUNDING_HALF_UNIT = 50;
     private static final int PERCENT_DENOMINATOR = 100;
 
+    // 저장값을 감쌀 때도(Payment.paymentAmount) 총액 = 좌석 합계 + 부가세가 깨진 객체를 만들지 않는다.
+    public PaymentAmount {
+        if (seatTotalAmount == null || vatAmount == null || totalAmount == null) {
+            throw new IllegalArgumentException("결제 금액·부가세·총액은 필수입니다.");
+        }
+        if ((long) seatTotalAmount + vatAmount != totalAmount) {
+            throw new IllegalArgumentException("총액은 결제 금액과 부가세의 합이어야 합니다.");
+        }
+    }
+
     public static PaymentAmount fromSeatTotalAmount(Integer seatTotalAmount) {
         if (seatTotalAmount == null) {
             throw new IllegalArgumentException("결제 금액은 필수입니다.");
