@@ -79,8 +79,8 @@ class OutboxBacklogQueryPlanProbeTest extends PostgresTestContainerSupport {
                 SELECT now(), now(), ?, 'CONFIRMED' FROM generate_series(1, ?)""", userId, EVENTS);
         long firstGroup = jdbcTemplate.queryForObject("SELECT max(id) FROM reservation_groups", Long.class) - EVENTS + 1;
         jdbcTemplate.update("""
-                INSERT INTO payments (amount, requested_at, reservation_group_id, currency, status, order_id)
-                SELECT 10000, now(), ? + g - 1, 'KRW', 'APPROVED', 'outbox-probe-' || g FROM generate_series(1, ?) g""",
+                INSERT INTO payments (amount, vat_amount, total_amount, requested_at, reservation_group_id, currency, status, order_id)
+                SELECT 10000, 1000, 11000, now(), ? + g - 1, 'KRW', 'APPROVED', 'outbox-probe-' || g FROM generate_series(1, ?) g""",
                 firstGroup, EVENTS);
         long firstPayment = jdbcTemplate.queryForObject("SELECT max(id) FROM payments", Long.class) - EVENTS + 1;
         // 대부분 PUBLISHED, 미발행(PENDING) 100건, HOLD_MANUAL 5건.

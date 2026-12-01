@@ -130,9 +130,9 @@ class GrayZoneQueryPlanProbeTest extends PostgresTestContainerSupport {
         long firstGroup = jdbcTemplate.queryForObject("select max(id) from reservation_groups", Long.class) - PAYMENTS + 1;
         // 분포: 회색지대·REVIEW 는 소수, 나머지는 종결/승인. 운영에서 회색지대는 보정 주기(1분) 안에 대부분 수렴한다.
         jdbcTemplate.update("""
-                INSERT INTO payments (amount, requested_at, confirming_at, approved_at, canceling_at, canceled_at,
+                INSERT INTO payments (amount, vat_amount, total_amount, requested_at, confirming_at, approved_at, canceling_at, canceled_at,
                                       reservation_group_id, currency, status, order_id, payment_key, review_reason)
-                SELECT 100000,
+                SELECT 100000, 10000, 110000,
                        now() - interval '30 days',
                        now() - (g % 1440) * interval '1 minute',
                        now() - interval '29 days',

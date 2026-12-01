@@ -6,6 +6,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -30,6 +31,24 @@ class PaymentTest {
         payment.confirming(NOW);
         payment.approve("pay-key", "CARD", "DONE", NOW);
         return payment;
+    }
+
+    @Test
+    @DisplayName("금액 스냅샷: 생성 시 부가세·총액을 한 번 계산해 저장하고, 이후에는 저장값을 돌려준다")
+    void amountSnapshotIsComputedOnceAndReturnedAsStored() {
+        User user = new User("user@test.com", "password", "테스터", LocalDateTime.now());
+        Payment payment = new Payment(new ReservationGroup(user, NOW, NOW.plusSeconds(300)), 95_005, NOW, "order-snapshot");
+
+        assertEquals(9_501, payment.getVatAmount());
+        assertEquals(104_506, payment.getTotalAmount());
+        assertEquals(new PaymentAmount(95_005, 9_501, 104_506), payment.paymentAmount());
+        assertEquals(104_506, payment.totalAmountWithVat());
+
+        // 저장값(예: 과거 규칙으로 만든 결제)을 다시 계산하지 않는다.
+        ReflectionTestUtils.setField(payment, "vatAmount", 9_000);
+        ReflectionTestUtils.setField(payment, "totalAmount", 104_005);
+        assertEquals(104_005, payment.totalAmountWithVat());
+        assertEquals(new PaymentAmount(95_005, 9_000, 104_005), payment.paymentAmount());
     }
 
     @Test

@@ -22,8 +22,17 @@ public class Payment {
     @JoinColumn(name = "reservation_group_id", unique = true)
     private ReservationGroup reservationGroup;
 
+    // 좌석 합계(부가세 제외).
     @Column(nullable = false)
     private Integer amount;
+
+    // 생성 시점 스냅샷(V6). 이후 VAT 규칙이 바뀌어도 이미 만든 결제의 승인·환불 금액은 그대로다.
+    @Column(nullable = false)
+    private Integer vatAmount;
+
+    // PG 승인·취소 금액 = amount + vatAmount (DB CHECK payments_total_amount_check).
+    @Column(nullable = false)
+    private Integer totalAmount;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -64,20 +73,24 @@ public class Payment {
     }
 
     public Payment(ReservationGroup reservationGroup, Integer amount, Instant now, String orderId, String currency) {
+        PaymentAmount snapshot = PaymentAmount.fromSeatTotalAmount(amount);
         this.reservationGroup = reservationGroup;
-        this.amount = amount;
+        this.amount = snapshot.seatTotalAmount();
+        this.vatAmount = snapshot.vatAmount();
+        this.totalAmount = snapshot.totalAmount();
         this.status = PaymentStatus.READY;
         this.requestedAt = now;
         this.orderId = orderId;
         this.currency = currency;
     }
 
+    // 저장된 스냅샷을 돌려준다(다시 계산하지 않는다).
     public PaymentAmount paymentAmount() {
-        return PaymentAmount.fromSeatTotalAmount(this.amount);
+        return new PaymentAmount(this.amount, this.vatAmount, this.totalAmount);
     }
 
     public Integer totalAmountWithVat() {
-        return paymentAmount().totalAmount();
+        return this.totalAmount;
     }
 
     public void confirming(Instant confirmingAt) {

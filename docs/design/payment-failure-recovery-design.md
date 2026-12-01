@@ -242,6 +242,11 @@ CONSTRAINT payments_review_status_reason_check   -- REVIEW 상태면 사유 필�
 
 - `confirming_at`/`canceling_at`은 각각 회색지대 진입 시각으로 grace 판정에 쓰며 둘 다 `timestamptz`입니다. 통합 전에는 `canceling_at`만 `timestamp`(시간대 없음)여서, 두 컬럼을 한 SQL 식(CASE 정렬)에서 섞으면 DB 세션 타임존만큼(Asia/Seoul이면 9시간) 어긋났습니다(#76에서 발견해 `timestamptz`로 통일, 기존 값은 UTC 벽시계라 `AT TIME ZONE 'UTC'`로 해석). 이제 수동 확인 목록은 한 쿼리에서 `CASE` 진입 시각 순으로 정렬하며, 세션 타임존을 Asia/Seoul로 둔 통합 테스트(`PaymentReviewAdminIntegrationTest`)가 이 회귀를 막습니다. `payments`에 시간대 없는 시각 컬럼이 없다는 것은 `PaymentManualReviewMigrationIntegrationTest`가 확인합니다.
 - 수동 확인 종결 감사 테이블 `payment_manual_resolution_audit`(`(payment_id, resolved_at)` 인덱스)과 `payment_event_audit.source`의 `MANUAL` 값도 같은 파일에 있습니다.
+- **금액 스냅샷(`V6__add_payment_amount_snapshot.sql`)**:
+  - `amount`(좌석 합계, 부가세 제외) 옆에 `vat_amount`, `total_amount`를 `NOT NULL`로 저장합니다. `CHECK (total_amount = amount + vat_amount)`도 겁니다.
+  - `Payment` 생성자가 `PaymentAmount`로 한 번 계산해 저장합니다. 이후 승인 요청 금액, 승인 검증(요청·PG 응답 대조), 보정, 환불·취소, 이벤트, 수동 확인 목록은 모두 저장값(`totalAmountWithVat()`)을 씁니다.
+  - VAT 규칙이 바뀌어도 이미 만든 결제의 기대 금액은 바뀌지 않습니다. 다시 계산하면 진행 중인 결제의 PG 금액 대조가 어긋나 `PG_DATA_MISMATCH` 환불로 빠질 수 있었습니다.
+  - 기존 행은 같은 규칙(10%, 원 단위 반올림)으로 백필했고, Java 계산과 같은지는 `PaymentAmountSnapshotMigrationTest`가 확인합니다.
 
 ## 회색지대 조회 인덱스
 
