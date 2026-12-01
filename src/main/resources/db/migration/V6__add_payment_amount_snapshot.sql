@@ -14,4 +14,5 @@ UPDATE payments
 ALTER TABLE payments
     ALTER COLUMN vat_amount SET NOT NULL,
     ALTER COLUMN total_amount SET NOT NULL,
-    ADD CONSTRAINT payments_total_amount_check CHECK (total_amount = amount + vat_amount);
+    ADD CONSTRAINT payments_total_amount_check CHECK (total_amount = amount + vat_amount),
+    ADD CONSTRAINT payments_vat_amount_check CHECK (vat_amount >= 0);

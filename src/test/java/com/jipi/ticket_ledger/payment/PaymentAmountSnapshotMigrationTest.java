@@ -57,6 +57,8 @@ class PaymentAmountSnapshotMigrationTest extends PostgresTestContainerSupport {
             assertThrows(DataIntegrityViolationException.class, () -> db.update("""
                     INSERT INTO payments (amount, currency, status, requested_at, order_id)
                     VALUES (1000, 'KRW', 'READY', now(), 'snapshot-missing')"""));
+            assertThrows(DataIntegrityViolationException.class, () -> db.update(
+                    "UPDATE payments SET vat_amount = -1, total_amount = amount - 1 WHERE order_id = 'snapshot-7'"));
         } finally {
             admin.execute("DROP DATABASE IF EXISTS " + DATABASE + " WITH (FORCE)");
         }

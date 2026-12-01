@@ -52,6 +52,13 @@ class PaymentTest {
     }
 
     @Test
+    @DisplayName("PaymentAmount: 총액이 결제 금액과 부가세의 합이 아니거나 값이 비면 만들 수 없다")
+    void paymentAmountRejectsInconsistentTotal() {
+        assertThrows(IllegalArgumentException.class, () -> new PaymentAmount(1_000, 100, 1_101));
+        assertThrows(IllegalArgumentException.class, () -> new PaymentAmount(1_000, null, 1_100));
+    }
+
+    @Test
     @DisplayName("confirming: null 시각이면 READY 상태와 시각을 변경하지 않는다")
     void confirmingRejectsNullWithoutMutation() {
         Payment payment = readyPayment();
