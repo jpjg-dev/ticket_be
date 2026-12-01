@@ -227,6 +227,7 @@
 - [x] 마이페이지 예매 상태 값은 `ReservationGroup.status`를 사용합니다.
 - [x] `APPROVED`, `CANCELING`, `CANCEL_REVIEW`, `CANCELED` 결제를 group 기준으로 반환합니다.
 - [x] 결제 취소에 필요한 `paymentId`와 좌석 목록을 포함합니다.
+- [x] 결제 금액은 `amount`(좌석 합계, VAT 제외)와 `totalAmount`(VAT 포함 실제 결제액, `payments.total_amount` 스냅샷)를 함께 반환합니다.
 - [x] 컨트롤러가 path variable `userId`와 principal `userId`를 서비스로 전달합니다.
 
 </details>

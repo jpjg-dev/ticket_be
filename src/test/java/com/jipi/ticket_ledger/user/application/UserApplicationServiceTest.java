@@ -132,6 +132,7 @@ class UserApplicationServiceTest {
         assertEquals(10L, response.payments().get(0).reservationGroupId());
         assertEquals("APPROVED", response.payments().get(0).status());
         assertEquals(200000, response.payments().get(0).amount());
+        assertEquals(220000, response.payments().get(0).totalAmount());
         assertEquals(2, response.payments().get(0).seats().size());
         assertEquals(200L, response.payments().get(1).paymentId());
         assertEquals("CANCELED", response.payments().get(1).status());
