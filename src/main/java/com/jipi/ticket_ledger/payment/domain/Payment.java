@@ -73,6 +73,10 @@ public class Payment {
     }
 
     public Payment(ReservationGroup reservationGroup, Integer amount, Instant now, String orderId, String currency) {
+        // 0원 결제는 PG 승인 대상이 아니다(DB payments_amount_check). DB 오류(500) 대신 도메인에서 400 으로 거절한다.
+        if (amount == null || amount <= 0) {
+            throw new IllegalArgumentException("결제 금액은 0보다 커야 합니다.");
+        }
         PaymentAmount snapshot = PaymentAmount.fromSeatTotalAmount(amount);
         this.reservationGroup = reservationGroup;
         this.amount = snapshot.seatTotalAmount();

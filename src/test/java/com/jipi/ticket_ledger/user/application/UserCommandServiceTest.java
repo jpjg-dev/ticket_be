@@ -9,9 +9,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -69,9 +71,27 @@ class UserCommandServiceTest {
     void signUpMapsConcurrentUniqueViolationToConflict() {
         when(userRepository.existsByEmail("race@test.com")).thenReturn(false);
         when(passwordEncoder.encode("password")).thenReturn("encoded");
-        when(userRepository.save(any(User.class))).thenThrow(new DataIntegrityViolationException("users_email_key"));
+        when(userRepository.save(any(User.class))).thenThrow(integrityViolation("users_email_key"));
 
         assertThrows(IllegalStateException.class, () -> userCommandService.signUp("race@test.com", "password", "경합"));
+    }
+
+    @Test
+    @DisplayName("signUp: 이메일 유니크가 아닌 무결성 위반은 중복 이메일로 바꾸지 않고 그대로 올린다")
+    void signUpRethrowsOtherIntegrityViolations() {
+        when(userRepository.existsByEmail("other@test.com")).thenReturn(false);
+        when(passwordEncoder.encode("password")).thenReturn("encoded");
+        DataIntegrityViolationException other = integrityViolation("users_email_lowercase_check");
+        when(userRepository.save(any(User.class))).thenThrow(other);
+
+        DataIntegrityViolationException thrown = assertThrows(DataIntegrityViolationException.class,
+                () -> userCommandService.signUp("other@test.com", "password", "기타"));
+        assertEquals(other, thrown);
+    }
+
+    private static DataIntegrityViolationException integrityViolation(String constraintName) {
+        return new DataIntegrityViolationException("could not execute statement",
+                new ConstraintViolationException("violation", new SQLException("violation", "23505"), constraintName));
     }
 
     @Test

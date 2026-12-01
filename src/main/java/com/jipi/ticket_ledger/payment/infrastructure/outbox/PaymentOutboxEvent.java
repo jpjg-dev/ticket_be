@@ -16,6 +16,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 @Getter
@@ -87,7 +88,7 @@ public class PaymentOutboxEvent {
         this.eventType = eventType;
         this.eventVersion = eventVersion;
         this.payload = payload;
-        this.payloadHash = payloadHash;
+        this.payloadHash = Objects.requireNonNull(payloadHash, "payloadHash 는 필수입니다.");
         this.status = PaymentOutboxStatus.PENDING;
         this.retryCount = 0;
         this.occurredAt = occurredAt;

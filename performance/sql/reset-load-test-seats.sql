@@ -36,6 +36,11 @@ DELETE FROM payment_outbox_requeue_audit requeue_audit
 USING target_load_test_payment_ids payment
 WHERE requeue_audit.payment_id = payment.id;
 
+-- V8 부터 감사 테이블 payment_id 는 payments FK. 부하테스트 중 수동 종결된 결제의 감사 행도 함께 지운다.
+DELETE FROM payment_manual_resolution_audit resolution_audit
+USING target_load_test_payment_ids payment
+WHERE resolution_audit.payment_id = payment.id;
+
 DELETE FROM payment_event_inbox inbox
 USING target_load_test_payment_ids payment
 WHERE inbox.payment_id = payment.id;

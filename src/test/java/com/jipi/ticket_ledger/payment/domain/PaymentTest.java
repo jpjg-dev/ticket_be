@@ -52,6 +52,16 @@ class PaymentTest {
     }
 
     @Test
+    @DisplayName("결제 생성: 0원 이하 금액은 도메인에서 거절한다(DB payments_amount_check 전에 400)")
+    void paymentRejectsNonPositiveAmount() {
+        User user = new User("user@test.com", "password", "테스터", LocalDateTime.now());
+        ReservationGroup group = new ReservationGroup(user, NOW, NOW.plusSeconds(300));
+
+        assertThrows(IllegalArgumentException.class, () -> new Payment(group, 0, NOW, "order-zero"));
+        assertThrows(IllegalArgumentException.class, () -> new Payment(group, -1, NOW, "order-negative"));
+    }
+
+    @Test
     @DisplayName("PaymentAmount: 총액이 결제 금액과 부가세의 합이 아니거나 값이 비면 만들 수 없다")
     void paymentAmountRejectsInconsistentTotal() {
         assertThrows(IllegalArgumentException.class, () -> new PaymentAmount(1_000, 100, 1_101));
