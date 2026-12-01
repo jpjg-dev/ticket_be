@@ -151,6 +151,7 @@ class UserControllerTest {
                         100L,
                         "APPROVED",
                         200000,
+                        220000,
                         "CARD",
                         requestedAt,
                         List.of(
@@ -170,6 +171,8 @@ class UserControllerTest {
                 .andExpect(jsonPath("$.payments[0].reservationGroupId").value(10L))
                 .andExpect(jsonPath("$.payments[0].paymentId").value(100L))
                 .andExpect(jsonPath("$.payments[0].status").value("APPROVED"))
+                .andExpect(jsonPath("$.payments[0].amount").value(200000))
+                .andExpect(jsonPath("$.payments[0].totalAmount").value(220000))
                 .andExpect(jsonPath("$.payments[0].seats[1].seatNumber").value("A-2"));
 
         verify(myPageQueryService).getUserInfo(1L, 1L);

@@ -52,7 +52,7 @@ public class MyPageResponseMapper {
     public ResponseMyPageDTO.PaymentItem toPaymentItem(Payment payment, List<Reservation> reservations) {
         return new ResponseMyPageDTO.PaymentItem(
                 payment.getReservationGroup().getId(), payment.getId(), payment.getStatus().name(),
-                payment.getAmount(), payment.getMethod(), payment.getRequestedAt(), toSeatItems(reservations)
+                payment.getAmount(), payment.getTotalAmount(), payment.getMethod(), payment.getRequestedAt(), toSeatItems(reservations)
         );
     }
 
