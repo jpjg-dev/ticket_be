@@ -123,7 +123,7 @@ class ReservationExpirationIntegrationTest extends PostgresTestContainerSupport 
                     seat.book();
                 }
                 seatRepository.save(seat);
-                reservationRepository.save(new Reservation(user, seat, group, now.minusSeconds(120), now.minusSeconds(60)));
+                reservationRepository.save(new Reservation(seat, group, now.minusSeconds(120)));
                 groupIds.add(group.getId());
                 seatIds.add(seat.getId());
             }

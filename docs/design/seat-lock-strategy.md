@@ -33,6 +33,41 @@ WHERE id = ? AND version = ?;
 
 나중 요청은 갱신 행이 `0`이 되어 낙관적 락 예외로 트랜잭션 전체가 롤백됩니다. 같은 좌석을 다시 시도해도 이미 `HELD`일 가능성이 높으므로 서버 자동 재시도는 하지 않고 `409 Conflict`로 즉시 실패시킵니다.
 
+### 활성 좌석 유니크 (V7)
+
+`V7__reservation_integrity.sql`은 DB 최종 방어선을 하나 더 둡니다. `uk_reservations_active_seat`는 `reservations(seat_id) WHERE status IN ('PENDING','CONFIRMED')` 조건의 유니크 부분 인덱스로, 한 좌석에 활성 예약이 둘 생기지 않게 합니다. 검사는 즉시 실행됩니다.
+
+- **예외가 먼저 나는 순서:** 예약 ID가 IDENTITY라 예약 INSERT는 좌석 UPDATE(버전 검사)보다 먼저 즉시 실행됩니다. 그래서 락을 잃은 경합에서는 낙관적 락 예외보다 이 유니크 위반(`DataIntegrityViolationException`)이 먼저 날 수 있습니다.
+- **변환:** `SeatReservationCoordinator`는 제약 이름이 `uk_reservations_active_seat`인 위반만 `SeatLockBusyException`(409)으로 바꾸고 `warn` 로그를 남깁니다. 안정 상태에서 반복되면 락 유실이나 상태 드리프트 신호입니다. 다른 무결성 위반은 그대로 올립니다.
+  - 제약 이름은 Hibernate가 PostgreSQL 오류 메시지에서 추출한 값입니다. 서버 메시지가 영어(`lc_messages` 기본값)라는 전제가 있습니다.
+- **Redis 경로와 DB 락 fallback이 겹칠 때:** 두 경로의 요청이 같은 좌석에서 만나면 서로 막힐 수 있습니다.
+  - Redis 경로는 예약 INSERT로 유니크 항목을 먼저 잡습니다.
+  - fallback 경로는 좌석 `FOR UPDATE`를 먼저 잡습니다.
+  - 그래서 데드락이나 락 타임아웃이 날 수 있습니다. 두 경로 모두 `PessimisticLockingFailureException`을 `SeatLockBusyException`(409)으로 바꿉니다.
+- **검증 테스트:** `ReservationConcurrencyTest`가 두 가지를 확인합니다.
+  - 락이 아무것도 막지 않는 상태에서 10개 동시 요청을 보내면 1건만 성공하고 나머지는 좌석 경합으로 끝납니다.
+  - 취소된 예약은 막지 않고, 두 번째 활성 예약은 막습니다.
+- **같은 마이그레이션의 다른 변경:**
+  - `reservations.reservation_group_id`와 `payments.reservation_group_id`를 `NOT NULL`로 바꿉니다.
+  - 읽는 코드가 없던 `reservations.user_id`·`expires_at` 사본 컬럼을 삭제합니다. 소유자·만료 시각은 `reservation_groups`가 가집니다.
+- **시드 주의:** 개발 시드(`DataInitializer`)는 좌석 풀을 재사용하므로 그룹마다 `flush`해서 이전 그룹의 전이를 먼저 반영합니다.
+
+운영 DB에 적용하기 전에 아래 쿼리가 모두 `0`인지 확인합니다. 하나라도 `0`이 아니면 V7이 실패합니다.
+
+```sql
+SELECT COUNT(*) FROM reservations WHERE reservation_group_id IS NULL;
+SELECT COUNT(*) FROM payments WHERE reservation_group_id IS NULL;
+SELECT COUNT(*) FROM (SELECT seat_id FROM reservations WHERE status IN ('PENDING', 'CONFIRMED')
+                      GROUP BY seat_id HAVING COUNT(*) > 1) duplicated;
+```
+
+`0`이 아니면 자동으로 정리하지 않고 건별로 확인합니다.
+
+- **그룹 없는 행:** 원래 그룹을 찾을 수 없으면 사람이 판단합니다.
+- **중복 활성 예약:** 결제(`APPROVED`)가 연결된 쪽을 기준으로 상태를 맞춥니다.
+
+V7은 비동시 인덱스 생성, `SET NOT NULL`, 컬럼 삭제를 한 트랜잭션에서 실행합니다. 그래서 적용 중에는 예약 쓰기가 막힙니다. 구버전 인스턴스가 함께 떠 있는 롤링 배포에서는 구버전의 예약 INSERT가 삭제된 컬럼 때문에 실패합니다. 단일 인스턴스에서 앱을 내린 뒤 적용합니다.
+
 ## 다중 좌석 정책
 
 - 좌석 ID를 중복 제거하고 오름차순으로 잠급니다.

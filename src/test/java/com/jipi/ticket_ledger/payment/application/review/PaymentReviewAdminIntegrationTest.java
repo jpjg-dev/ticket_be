@@ -184,7 +184,7 @@ class PaymentReviewAdminIntegrationTest extends PostgresTestContainerSupport {
             Seat seat = new Seat(base.schedule(), "R-" + suffix, "VIP", 100_000, now);
             seat.hold();
             ReservationGroup group = new ReservationGroup(base.user(), now.minusSeconds(900), now.minusSeconds(60));
-            Reservation reservation = new Reservation(base.user(), seat, group, now.minusSeconds(900), now.minusSeconds(60));
+            Reservation reservation = new Reservation(seat, group, now.minusSeconds(900));
             Payment payment = new Payment(group, 100_000, now.minusSeconds(900), "order-" + suffix);
             payment.confirming(confirmingAt);
             payment.holdForConfirmReview(PaymentReviewReason.ORDER_ID_MISMATCH);
@@ -201,7 +201,7 @@ class PaymentReviewAdminIntegrationTest extends PostgresTestContainerSupport {
             seat.hold();
             seat.book();
             ReservationGroup group = new ReservationGroup(base.user(), now.minusSeconds(1200), now.plusSeconds(300));
-            Reservation reservation = new Reservation(base.user(), seat, group, now.minusSeconds(1200), now.plusSeconds(300));
+            Reservation reservation = new Reservation(seat, group, now.minusSeconds(1200));
             reservation.confirm();
             group.confirm();
             Payment payment = new Payment(group, 100_000, now.minusSeconds(1200), "order-" + suffix);
@@ -221,7 +221,7 @@ class PaymentReviewAdminIntegrationTest extends PostgresTestContainerSupport {
             Seat seat = new Seat(base.schedule(), "R-" + suffix, "VIP", 100_000, now);
             seat.hold();
             ReservationGroup group = new ReservationGroup(base.user(), now.minusSeconds(900), now.plusSeconds(300));
-            Reservation reservation = new Reservation(base.user(), seat, group, now.minusSeconds(900), now.plusSeconds(300));
+            Reservation reservation = new Reservation(seat, group, now.minusSeconds(900));
             Payment payment = new Payment(group, 100_000, now.minusSeconds(900), "order-" + suffix);
             payment.confirming(confirmingAt);
             persistAll(base.user(), base.event(), base.schedule(), seat, group, reservation, payment);

@@ -91,7 +91,7 @@ public class ReservationService {
         List<Reservation> reservations = seats.stream()
                 .map(seat -> {
                     seat.hold();
-                    return new Reservation(user, seat, reservationGroup, now, expiresAt);
+                    return new Reservation(seat, reservationGroup, now);
                 })
                 .toList();
         reservationRepository.saveAll(reservations);

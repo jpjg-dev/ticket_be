@@ -50,6 +50,6 @@ class ReservationTest {
         );
         Seat seat = new Seat(schedule, "A-1", "VIP", 10000, NOW);
         ReservationGroup group = new ReservationGroup(user, NOW, NOW.plusSeconds(300));
-        return new Reservation(user, seat, group, NOW, NOW.plusSeconds(300));
+        return new Reservation(seat, group, NOW);
     }
 }

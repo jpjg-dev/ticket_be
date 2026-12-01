@@ -79,7 +79,7 @@ class PaymentConfirmTransactionServiceTest {
         );
         Seat seat = new Seat(schedule, "A-1", "VIP", 10000, LocalDateTime.now());
         seat.hold();
-        Reservation reservation = new Reservation(group.getUser(), seat, group, NOW.minusSeconds(1), expiresAt);
+        Reservation reservation = new Reservation(seat, group, NOW.minusSeconds(1));
 
         assertEquals(ReservationStatus.PENDING, reservation.getStatus());
         assertEquals(SeatStatus.HELD, seat.getStatus());

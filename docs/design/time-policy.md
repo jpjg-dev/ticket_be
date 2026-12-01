@@ -17,7 +17,7 @@ DB에는 `TIMESTAMP WITH TIME ZONE`으로 저장합니다. 전역 `hibernate.jdb
 대상 예시:
 
 - `ReservationGroup.createdAt`, `ReservationGroup.expiresAt`
-- `Reservation.reservedAt`, `Reservation.expiresAt`, `Reservation.canceledAt`
+- `Reservation.reservedAt`, `Reservation.canceledAt` (예약 만료 시각은 `ReservationGroup.expiresAt` 하나, V7 에서 예약 행 사본 삭제)
 - `Payment.requestedAt`, `Payment.confirmingAt`, `Payment.approvedAt`, `Payment.canceledAt`
 - `RefreshToken.createdAt`, `RefreshToken.expiresAt`, `RefreshToken.lastUsedAt`, `RefreshToken.revokedAt`
 - `User.createdAt`, `User.updatedAt`

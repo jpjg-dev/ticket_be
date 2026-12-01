@@ -184,7 +184,7 @@ class PaymentReviewAdminServiceTest {
         ReflectionTestUtils.setField(group, "id", GROUP_ID);
         Seat seat = seat();
         seat.hold();
-        Reservation reservation = new Reservation(user, seat, group, NOW.minusSeconds(600), NOW.minusSeconds(60));
+        Reservation reservation = new Reservation(seat, group, NOW.minusSeconds(600));
         Payment payment = new Payment(group, 100000, NOW.minusSeconds(600), "order-review", "KRW");
         ReflectionTestUtils.setField(payment, "id", PAYMENT_ID);
         payment.confirming(NOW.minusSeconds(300));
@@ -199,7 +199,7 @@ class PaymentReviewAdminServiceTest {
         Seat seat = seat();
         seat.hold();
         seat.book();
-        Reservation reservation = new Reservation(user, seat, group, NOW.minusSeconds(900), NOW.plusSeconds(300));
+        Reservation reservation = new Reservation(seat, group, NOW.minusSeconds(900));
         reservation.confirm();
         group.confirm();
         Payment payment = new Payment(group, 100000, NOW.minusSeconds(900), "order-cancel-review", "KRW");

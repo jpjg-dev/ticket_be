@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * V6(결제 금액 스냅샷) 백필 검증. V5 까지 적용한 별도 DB 에 결제를 넣고 최신까지 올린 뒤,
+ * V6(결제 금액 스냅샷) 백필 검증. V5 까지 적용한 별도 DB 에 결제를 넣고 V6 까지 올린 뒤(이후 버전은 그룹 없는 결제를 허용하지 않는다),
  * 채워진 vat_amount/total_amount 가 PaymentAmount.fromSeatTotalAmount(Java 계산)와 같은지 본다.
  * Spring 컨텍스트 없이 같은 Postgres 컨테이너의 별도 DB 를 쓴다.
  */
@@ -41,7 +41,7 @@ class PaymentAmountSnapshotMigrationTest extends PostgresTestContainerSupport {
                         VALUES (?, 'KRW', 'READY', now(), ?)""", AMOUNTS.get(i), "snapshot-" + i);
             }
 
-            migrate(null);
+            migrate("6");
 
             List<Map<String, Object>> rows = db.queryForList(
                     "SELECT amount, vat_amount, total_amount FROM payments ORDER BY id");

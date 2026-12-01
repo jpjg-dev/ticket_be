@@ -312,7 +312,7 @@ class PaymentCancelTransactionServiceTest {
         seat.hold();
         seat.book();
 
-        Reservation reservation = new Reservation(owner, seat, group, NOW, NOW.plusSeconds(300));
+        Reservation reservation = new Reservation(seat, group, NOW);
         reservation.confirm();
         group.confirm();
         return reservation;

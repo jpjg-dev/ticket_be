@@ -268,7 +268,7 @@ public class DataInitializer implements ApplicationRunner {
             for (Seat seat : seats) {
                 seat.hold();
                 seat.book();
-                Reservation reservation = new Reservation(user, seat, group, now, now.plus(Duration.ofMinutes(10)));
+                Reservation reservation = new Reservation(seat, group, now);
                 reservation.confirm();
                 reservations.add(reservation);
                 amount += seat.getPrice();
@@ -349,7 +349,7 @@ public class DataInitializer implements ApplicationRunner {
         List<Reservation> reservations = new ArrayList<>();
         for (Seat seat : seatsForGroup) {
             seat.hold();
-            Reservation reservation = new Reservation(user, seat, group, now, expiresAt);
+            Reservation reservation = new Reservation(seat, group, now);
             reservations.add(reservation);
             amount += seat.getPrice();
         }
@@ -401,6 +401,10 @@ public class DataInitializer implements ApplicationRunner {
                 seat.release();
             }
         }
+
+        // 전이를 그룹마다 바로 반영한다. 좌석 풀을 재사용하는 다음 그룹의 PENDING INSERT 가 아직 반영 안 된
+        // 이전 PENDING 행과 겹쳐 활성 좌석 유니크(V7 uk_reservations_active_seat)에 걸리지 않게 한다.
+        reservationRepository.flush();
 
         return orderSequence;
     }

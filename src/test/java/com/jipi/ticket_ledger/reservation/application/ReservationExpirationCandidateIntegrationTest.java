@@ -108,8 +108,7 @@ class ReservationExpirationCandidateIntegrationTest extends PostgresTestContaine
         Seat blockedSeat = new Seat(schedule, "BLOCKED-1", "VIP", 100_000, now);
         blockedSeat.hold();
         ReservationGroup blockedGroup = new ReservationGroup(user, now.minusSeconds(300), now.minusSeconds(120));
-        Reservation blockedReservation = new Reservation(user, blockedSeat, blockedGroup,
-                now.minusSeconds(300), now.minusSeconds(120));
+        Reservation blockedReservation = new Reservation(blockedSeat, blockedGroup, now.minusSeconds(300));
         Payment blockedPayment = new Payment(blockedGroup, 100_000, now.minusSeconds(300), "blocked-order");
         blockedPayment.confirming(now.minusSeconds(130));
         if (confirmReview) {
@@ -120,8 +119,7 @@ class ReservationExpirationCandidateIntegrationTest extends PostgresTestContaine
         Seat readySeat = new Seat(schedule, "READY-1", "VIP", 100_000, now);
         readySeat.hold();
         ReservationGroup readyGroup = new ReservationGroup(user, now.minusSeconds(300), now.minusSeconds(60));
-        Reservation readyReservation = new Reservation(user, readySeat, readyGroup,
-                now.minusSeconds(300), now.minusSeconds(60));
+        Reservation readyReservation = new Reservation(readySeat, readyGroup, now.minusSeconds(300));
         Payment readyPayment = new Payment(readyGroup, 100_000, now.minusSeconds(300), "ready-order");
 
         for (Object entity : new Object[]{user, event, schedule, blockedSeat, blockedGroup, blockedReservation,

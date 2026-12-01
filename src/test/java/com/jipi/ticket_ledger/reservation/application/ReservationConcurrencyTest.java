@@ -8,6 +8,8 @@ import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroupRepository;
 import com.jipi.ticket_ledger.reservation.domain.ReservationRepository;
+import com.jipi.ticket_ledger.reservation.application.lock.SeatLockBusyException;
+import com.jipi.ticket_ledger.reservation.application.lock.SeatLockManager;
 import com.jipi.ticket_ledger.seat.domain.Seat;
 import com.jipi.ticket_ledger.seat.domain.SeatRepository;
 import com.jipi.ticket_ledger.seat.domain.SeatStatus;
@@ -19,10 +21,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -32,7 +38,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(properties = {
         "spring.jpa.show-sql=false",
@@ -66,6 +75,13 @@ class ReservationConcurrencyTest extends PostgresTestContainerSupport {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private SeatReservationCoordinator seatReservationCoordinator;
+
+    // Redis 락을 잃은(만료·유실) 상황을 흉내 낸다: 획득은 성공하지만 아무것도 막지 않는다.
+    @MockitoBean
+    private SeatLockManager seatLockManager;
 
     @Test
     @DisplayName("겹치는 좌석 묶음 동시 요청 시 하나의 ReservationGroup만 전체 성공한다")
@@ -178,6 +194,119 @@ class ReservationConcurrencyTest extends PostgresTestContainerSupport {
                     .map(ReservationGroup::getId)
                     .forEach(reservationGroupRepository::deleteById);
             seatIds.forEach(seatRepository::deleteById);
+            scheduleRepository.deleteById(schedule.getId());
+            eventRepository.deleteById(event.getId());
+            userIds.forEach(userRepository::deleteById);
+        });
+    }
+
+    @Test
+    @DisplayName("V7 활성 좌석 유니크: 같은 좌석의 두 번째 활성 예약은 DB 가 막고 그 위반을 좌석 경합으로 식별한다. 취소된 예약은 막지 않는다")
+    void activeSeatUniqueIndexRejectsSecondActiveReservation() {
+        LocalDateTime now = LocalDateTime.now();
+        Instant instant = Instant.now();
+        String runId = String.valueOf(System.nanoTime());
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        Event event = eventRepository.save(new Event("활성 좌석 유니크-" + runId, "설명", "테스트홀", now, now));
+        Schedule schedule = scheduleRepository.save(new Schedule(event, now.plusDays(1), now.plusDays(1).plusHours(2), now));
+        Seat seat = seatRepository.save(new Seat(schedule, "U-1-" + runId, "VIP", 100000, now));
+        User user = userRepository.save(new User("active-seat-" + runId + "@test.com", "password", "테스터", now));
+        try {
+            // 취소된 예약이 있어도 새 활성 예약은 들어간다(부분 인덱스).
+            tx.executeWithoutResult(status -> {
+                ReservationGroup group = reservationGroupRepository.save(new ReservationGroup(user, instant, instant.plusSeconds(300)));
+                Reservation canceled = new Reservation(seat, group, instant);
+                canceled.cancel(instant);
+                reservationRepository.save(canceled);
+            });
+            tx.executeWithoutResult(status -> {
+                ReservationGroup group = reservationGroupRepository.save(new ReservationGroup(user, instant, instant.plusSeconds(300)));
+                reservationRepository.save(new Reservation(seat, group, instant));
+            });
+
+            DataIntegrityViolationException violation = assertThrows(DataIntegrityViolationException.class,
+                    () -> tx.executeWithoutResult(status -> {
+                        ReservationGroup group = reservationGroupRepository.save(new ReservationGroup(user, instant, instant.plusSeconds(300)));
+                        reservationRepository.save(new Reservation(seat, group, instant));
+                    }));
+
+            assertTrue(SeatReservationCoordinator.isActiveSeatConflict(violation), violation.toString());
+        } finally {
+            cleanUp(seat, schedule, event, List.of(user.getId()));
+        }
+    }
+
+    @Test
+    @DisplayName("Redis 락 유실 경합: 같은 좌석 동시 요청은 하나만 성공하고, 실패는 좌석 경합(SeatLockBusyException) 또는 이미 선점된 좌석 거절로만 끝난다")
+    void lostRedisLockContentionSurfacesAsSeatConflict() throws InterruptedException {
+        when(seatLockManager.acquire(anyList())).thenReturn(() -> { });
+        LocalDateTime now = LocalDateTime.now();
+        String runId = String.valueOf(System.nanoTime());
+        Event event = eventRepository.save(new Event("락 유실 경합-" + runId, "설명", "테스트홀", now, now));
+        Schedule schedule = scheduleRepository.save(new Schedule(event, now.plusDays(1), now.plusDays(1).plusHours(2), now));
+        Seat seat = seatRepository.save(new Seat(schedule, "L-1-" + runId, "VIP", 100000, now));
+        int threads = 10;
+        List<Long> userIds = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            userIds.add(userRepository.save(new User("lost-lock-" + i + "-" + runId + "@test.com", "password", "테스터", now)).getId());
+        }
+
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(threads);
+        AtomicInteger success = new AtomicInteger();
+        AtomicInteger seatConflict = new AtomicInteger();
+        AtomicInteger alreadyHeld = new AtomicInteger();
+        List<Throwable> unexpected = Collections.synchronizedList(new ArrayList<>());
+        for (Long userId : userIds) {
+            executor.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                    seatReservationCoordinator.createReservation(userId, schedule.getId(), List.of(seat.getId()));
+                    success.incrementAndGet();
+                } catch (SeatLockBusyException e) {
+                    seatConflict.incrementAndGet();
+                } catch (IllegalStateException e) {
+                    // 앞선 요청이 커밋한 뒤 읽어 좌석이 이미 HELD 인 경우(Seat.hold 거절).
+                    alreadyHeld.incrementAndGet();
+                } catch (Throwable e) {
+                    unexpected.add(e);
+                } finally {
+                    done.countDown();
+                }
+            });
+        }
+        assertTrue(ready.await(10, TimeUnit.SECONDS));
+        start.countDown();
+        assertTrue(done.await(30, TimeUnit.SECONDS));
+        executor.shutdown();
+
+        String summary = "success=" + success + " seatConflict=" + seatConflict + " alreadyHeld=" + alreadyHeld + " unexpected=" + unexpected;
+        log.info("lost-lock contention: {}", summary);
+        try {
+            assertTrue(unexpected.isEmpty(), summary);
+            assertEquals(1, success.get(), summary);
+            assertEquals(threads - 1, seatConflict.get() + alreadyHeld.get(), summary);
+            long saved = reservationRepository.findAll().stream()
+                    .filter(reservation -> reservation.getSeat().getId().equals(seat.getId()))
+                    .count();
+            assertEquals(1, saved, summary);
+        } finally {
+            cleanUp(seat, schedule, event, userIds);
+        }
+    }
+
+    private void cleanUp(Seat seat, Schedule schedule, Event event, List<Long> userIds) {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            reservationRepository.deleteAll(reservationRepository.findAll().stream()
+                    .filter(reservation -> reservation.getSeat().getId().equals(seat.getId()))
+                    .toList());
+            reservationGroupRepository.deleteAll(reservationGroupRepository.findAll().stream()
+                    .filter(group -> userIds.contains(group.getUser().getId()))
+                    .toList());
+            seatRepository.deleteById(seat.getId());
             scheduleRepository.deleteById(schedule.getId());
             eventRepository.deleteById(event.getId());
             userIds.forEach(userRepository::deleteById);

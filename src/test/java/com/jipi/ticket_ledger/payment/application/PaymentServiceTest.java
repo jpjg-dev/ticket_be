@@ -507,13 +507,7 @@ class PaymentServiceTest {
         Seat seat = createSeat();
         seat.hold();
 
-        return new Reservation(
-                createUser(),
-                seat,
-                reservationGroup,
-                NOW,
-                expiresAt
-        );
+        return new Reservation(seat, reservationGroup, NOW);
     }
 
     private void stubReservationsForPayment(Payment payment, Reservation... reservations) {

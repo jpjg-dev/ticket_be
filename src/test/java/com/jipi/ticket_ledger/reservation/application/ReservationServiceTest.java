@@ -94,9 +94,9 @@ class ReservationServiceTest {
         assertEquals(ReservationStatus.PENDING, savedReservation.getStatus());
         assertNotNull(savedReservation.getReservationGroup());
         assertEquals(ReservationGroupStatus.PENDING, savedReservation.getReservationGroup().getStatus());
-        assertNotNull(savedReservation.getExpiresAt());
-        assertEquals(savedReservation.getReservedAt().plus(Duration.ofMinutes(5)), savedReservation.getExpiresAt());
-        assertEquals(savedReservation.getReservationGroup().getExpiresAt(), savedReservation.getExpiresAt());
+        // 만료 시각은 그룹이 가진다(예약 행 사본은 V7 에서 삭제).
+        assertEquals(savedReservation.getReservedAt().plus(Duration.ofMinutes(5)),
+                savedReservation.getReservationGroup().getExpiresAt());
     }
 
     @Test

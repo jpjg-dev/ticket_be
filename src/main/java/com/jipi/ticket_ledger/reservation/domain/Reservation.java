@@ -1,7 +1,6 @@
 package com.jipi.ticket_ledger.reservation.domain;
 
 import com.jipi.ticket_ledger.seat.domain.Seat;
-import com.jipi.ticket_ledger.user.domain.User;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -20,15 +19,12 @@ public class Reservation {
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "user_id")
-    private User user;
-
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "seat_id")
     private Seat seat;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "reservation_group_id")
+    // 예약은 항상 그룹에 속한다(V7 NOT NULL). 소유자·만료 시각은 그룹이 가진다(V7 에서 user_id·expires_at 컬럼 삭제).
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "reservation_group_id", nullable = false)
     private ReservationGroup reservationGroup;
 
     @Enumerated(EnumType.STRING)
@@ -38,18 +34,13 @@ public class Reservation {
     @Column(nullable = false)
     private Instant reservedAt;
 
-    @Column(nullable = false)
-    private Instant expiresAt;
-
     private Instant canceledAt;
 
-    public Reservation(User user, Seat seat, ReservationGroup reservationGroup, Instant now, Instant expiresAt) {
-        this.user = user;
+    public Reservation(Seat seat, ReservationGroup reservationGroup, Instant now) {
         this.seat = seat;
         this.reservationGroup = reservationGroup;
         this.status = ReservationStatus.PENDING;
         this.reservedAt = now;
-        this.expiresAt = expiresAt;
     }
 
     public void confirm() {
@@ -71,10 +62,5 @@ public class Reservation {
 
     public boolean isPending() {
         return this.status == ReservationStatus.PENDING;
-    }
-
-    //만료여부 확인
-    public boolean isExpiredAt(Instant now) {
-        return !this.expiresAt.isAfter(now);
     }
 }

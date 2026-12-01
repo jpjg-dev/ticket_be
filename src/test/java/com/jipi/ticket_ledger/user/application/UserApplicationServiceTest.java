@@ -254,7 +254,7 @@ class UserApplicationServiceTest {
                 .mapToObj(index -> {
                     Seat seat = new Seat(schedule, seatNumbers[index], "VIP", 100000, now);
                     seat.hold();
-                    Reservation reservation = new Reservation(user, seat, reservationGroup, occurredAt, reservationGroup.getExpiresAt());
+                    Reservation reservation = new Reservation(seat, reservationGroup, occurredAt);
                     ReflectionTestUtils.setField(reservation, "id", reservationGroup.getId() * 10 + index);
                     return reservation;
                 })
