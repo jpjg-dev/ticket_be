@@ -7,6 +7,8 @@ import lombok.NoArgsConstructor;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.Locale;
+import java.util.Objects;
 
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -42,7 +44,7 @@ public class User {
 
 
     public User(String email, String password, String name, Instant createdAt) {
-        this.email = email;
+        this.email = normalizeEmail(email);
         this.password = password;
         this.name = name;
         this.createdAt = createdAt;
@@ -52,5 +54,11 @@ public class User {
 
     public User(String email, String password, String name, LocalDateTime createdAt) {
         this(email, password, name, createdAt.atZone(ZoneId.systemDefault()).toInstant());
+    }
+
+    // 이메일은 대소문자를 구분하지 않는다. 저장·조회 모든 진입점이 이 규칙으로 맞춘다(DB CHECK users_email_lowercase_check).
+    public static String normalizeEmail(String email) {
+        Objects.requireNonNull(email, "이메일은 필수입니다.");
+        return email.trim().toLowerCase(Locale.ROOT);
     }
 }

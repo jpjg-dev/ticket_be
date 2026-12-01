@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.payment.application;
 
+import com.jipi.ticket_ledger.global.crypto.Sha256Hasher;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmService;
 import com.jipi.ticket_ledger.event.domain.Event;
@@ -278,6 +279,7 @@ class PaymentOutboxAtomicityIntegrationTest extends PostgresTestContainerSupport
                 eventType,
                 1,
                 JsonNodeFactory.instance.objectNode().put("testConflict", true),
+                Sha256Hasher.hash(JsonNodeFactory.instance.objectNode().put("testConflict", true).toString()),
                 now,
                 now
         ));

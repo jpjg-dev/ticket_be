@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.payment.infrastructure.outbox;
 
+import com.jipi.ticket_ledger.global.crypto.Sha256Hasher;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.jipi.ticket_ledger.payment.application.outbox.ClaimedPaymentOutboxEvent;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentOutboxRelayStore;
@@ -245,6 +246,9 @@ class PaymentOutboxRelayStoreIntegrationTest extends PostgresTestContainerSuppor
                 JsonNodeFactory.instance.objectNode()
                         .put("eventType", eventType)
                         .put("paymentId", payment.getId()),
+                Sha256Hasher.hash(JsonNodeFactory.instance.objectNode()
+                        .put("eventType", eventType)
+                        .put("paymentId", payment.getId()).toString()),
                 NOW,
                 NOW
         ));

@@ -207,6 +207,74 @@ PG 승인/취소 요청 후 서버가 응답을 받지 못한 경우에는 `orde
 | 화면 표시 상태는 프론트에서 계산합니다. | 백엔드가 `displayStatus`를 내려주는 방식 | `UPCOMING`, `NOW_SHOWING`, `ENDED`는 도메인 정합성이 아니라 화면 표시값이기 때문입니다. |
 | 좌석 ID 순서로 Redis 락을 즉시 획득하고 `Seat.version`으로 최종 충돌을 검출합니다. | 정상 경로에서 DB 비관적 락 대기 | 같은 좌석의 대기자를 DB 커넥션 밖에서 거부해 Hikari 고갈을 줄입니다. Redis 락이 작업 중 만료되거나 보호가 사라져도 `@Version`이 늦은 커밋을 거부하며 서버 자동 재시도는 하지 않습니다. Redis 장애가 첫 락 획득 전에 확인된 경우에만 동시 실행을 제한한 DB `PESSIMISTIC_WRITE` fallback을 사용합니다. |
 
+## DB 값 제약 (V8)
+
+상태 전이 규칙은 도메인 메서드가 맡고, DB는 저장 가능한 값의 범위만 막습니다(`V8__add_domain_checks_and_email_normalization.sql`).
+
+| 대상 | 제약 |
+| --- | --- |
+| `users` | `role`·`status` CHECK. 이메일 소문자 CHECK(`email = lower(email)`) |
+| `seats` | `status` CHECK, `price >= 0` |
+| `schedules` | `end_at > start_at` |
+| `reservation_groups`, `reservations` | `status` CHECK |
+| `payments` | `amount > 0`. 0원 결제는 PG 승인 대상이 아닙니다. `Payment` 생성자가 먼저 0원 이하를 거절해 400으로 응답합니다(좌석 가격은 0 이상 허용, 무료석 결제 흐름은 없음). |
+| `payment_outbox_events` | `payload_hash` NOT NULL. 엔티티 생성 시에도 null이면 바로 실패합니다. |
+| 결제 감사(`payment_manual_resolution_audit`, `payment_outbox_requeue_audit`) | `payment_id` → `payments(id)` FK. `admin_user_id`와 requeue 감사의 `event_id`에는 걸지 않습니다. 관리자 계정·outbox 보존 정리와 감사 보존을 분리하기 위해서입니다. |
+
+- **CHECK 목록 유지:** 상태 CHECK 값은 Java enum의 STRING 저장값과 같아야 합니다. enum을 바꾸고 마이그레이션을 빠뜨리면 `DomainCheckConstraintMigrationTest`가 실패합니다.
+- **이메일 정규화:**
+  - 저장(생성자)과 가입 중복 확인·로그인 조회가 모두 `User.normalizeEmail`(trim + `toLowerCase(Locale.ROOT)`)을 거칩니다. 사용자는 대소문자를 자유롭게 입력합니다.
+  - 앞뒤 공백: API 요청은 `@Email` 검증에서 400이 됩니다. trim은 서비스를 직접 부르는 경로(시드·내부 호출)를 위한 방어입니다.
+  - 비ASCII 문자: Java와 PostgreSQL의 소문자 변환이 다를 수 있어 정규화는 ASCII 이메일을 전제로 합니다.
+  - 동시 가입: 같은 이메일 요청은 사전 확인을 함께 통과해도 유니크(`users_email_key`) 위반에서 갈립니다. 이 제약 위반만 409로 바꾸고, 다른 무결성 위반은 그대로 올립니다.
+
+운영 DB에 적용하기 전에 아래 쿼리가 모두 `0`인지 확인합니다.
+
+```sql
+SELECT COUNT(*) FROM (SELECT lower(trim(email)) FROM users GROUP BY 1 HAVING COUNT(*) > 1) duplicated;
+SELECT COUNT(*) FROM users WHERE email !~ '^[!-~]+
+SELECT COUNT(*) FROM payments WHERE amount <= 0;
+SELECT COUNT(*) FROM schedules WHERE end_at <= start_at;
+SELECT COUNT(*) FROM seats WHERE price < 0;
+SELECT COUNT(*) FROM payment_outbox_events WHERE payload_hash IS NULL;
+SELECT COUNT(*) FROM payment_manual_resolution_audit a WHERE NOT EXISTS (SELECT 1 FROM payments p WHERE p.id = a.payment_id);
+SELECT COUNT(*) FROM payment_outbox_requeue_audit a WHERE NOT EXISTS (SELECT 1 FROM payments p WHERE p.id = a.payment_id);
+```
+
+- **첫 번째 쿼리:** 대소문자만 다른 중복 계정을 찾습니다. `0`이 아니면 V8의 정규화 UPDATE가 유니크 위반으로 실패합니다. 어느 계정을 남길지는 사람이 정합니다.
+- **두 번째 쿼리:** 비ASCII·제어문자가 섞인 이메일을 찾습니다. 이런 행은 Java와 DB의 정규화 결과가 달라 로그인이 안 될 수 있습니다.
+- **적용 시 잠금:** V8은 한 트랜잭션에서 여러 테이블에 CHECK·NOT NULL·FK를 걸며 전체를 스캔합니다. 적용 중에는 해당 테이블 쓰기가 멈추므로 앱을 내린 뒤 적용합니다. 무중단이 필요해지면 `NOT VALID` 후 `VALIDATE CONSTRAINT`로 나눕니다.
+
+## 검증 근거
+
+- 겹치는 좌석 묶음 동시 요청에서 하나의 `ReservationGroup`만 성공했습니다.
+- 다중 좌석 예매에서 부분 성공 예매 그룹 `0`을 확인했습니다.
+- 결제 승인 후 `Payment=APPROVED`, `ReservationGroup=CONFIRMED`, `Reservation=CONFIRMED`, `Seat=BOOKED` 상태 불일치 `0`을 확인했습니다.
+- PG 조회 결과가 `DONE`이고 좌석이 아직 `HELD`인 오래된 `CONFIRMING` 결제가 승인 상태로 수렴하는 것을 확인했습니다.
+- PG 조회 결과가 `DONE`이지만 좌석이 유효하지 않은 경우 환불 후 실패 상태로 정리되는 것을 확인했습니다.
+- 결제 취소 후 좌석이 다시 `AVAILABLE`로 복구되는 흐름을 확인했습니다.
+- 인기 공연 E2E 부하 테스트 후 중복 활성 좌석 배정 `0`, 부분 성공 그룹 `0`, 상태 불일치 `0`을 확인했습니다.
+
+관련 문서:
+
+- [동시성 검증](../testing/concurrentTest.md)
+- [성능 개선 요약](../performance/performance-e2e-optimization-summary.md)
+- [성능 테스트 전략](../performance/performance-test-strategy.md)
+;
+SELECT COUNT(*) FROM users WHERE role NOT IN ('ROLE_ADMIN', 'ROLE_USER') OR status NOT IN ('ACTIVE', 'DORMANT', 'WITHDRAWN');
+SELECT COUNT(*) FROM seats WHERE status NOT IN ('AVAILABLE', 'HELD', 'BOOKED');
+SELECT COUNT(*) FROM reservation_groups WHERE status NOT IN ('PENDING', 'CONFIRMED', 'CANCELED', 'EXPIRED');
+SELECT COUNT(*) FROM reservations WHERE status NOT IN ('PENDING', 'CONFIRMED', 'CANCELED', 'EXPIRED');
+SELECT COUNT(*) FROM payments WHERE amount <= 0;
+SELECT COUNT(*) FROM schedules WHERE end_at <= start_at;
+SELECT COUNT(*) FROM seats WHERE price < 0;
+SELECT COUNT(*) FROM payment_outbox_events WHERE payload_hash IS NULL;
+SELECT COUNT(*) FROM payment_manual_resolution_audit a WHERE NOT EXISTS (SELECT 1 FROM payments p WHERE p.id = a.payment_id);
+SELECT COUNT(*) FROM payment_outbox_requeue_audit a WHERE NOT EXISTS (SELECT 1 FROM payments p WHERE p.id = a.payment_id);
+```
+
+- 첫 번째 쿼리는 대소문자만 다른 중복 계정입니다. `0`이 아니면 V8의 정규화 UPDATE가 유니크 위반으로 실패합니다. 어느 계정을 남길지는 사람이 정합니다.
+
 ## 검증 근거
 
 - 겹치는 좌석 묶음 동시 요청에서 하나의 `ReservationGroup`만 성공했습니다.

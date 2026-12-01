@@ -86,6 +86,16 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("login: 이메일은 앞뒤 공백을 지우고 소문자로 바꿔 조회한다")
+    void login_normalizesEmailBeforeLookup() {
+        when(userRepository.findByEmail("user@test.com")).thenReturn(Optional.empty());
+
+        assertThrows(InvalidCredentialsException.class, () -> authService.login("  User@Test.COM ", "password"));
+
+        verify(userRepository).findByEmail("user@test.com");
+    }
+
+    @Test
     @DisplayName("login: 비밀번호가 일치하지 않으면 예외가 발생한다")
     void login_passwordMismatch() {
         User user = org.mockito.Mockito.mock(User.class);
