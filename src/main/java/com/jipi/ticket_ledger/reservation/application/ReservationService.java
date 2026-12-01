@@ -57,9 +57,9 @@ public class ReservationService {
         log.info("event={} userId={} requestedSeatCount={}",
                 LogEvents.RESERVATION_CREATE_START, userId, seatIds == null ? 0 : seatIds.size());
         reservationCreationPolicy.validateSeatIds(seatIds);
-        // 1) 요청에 포함된 사용자와 좌석을 조회하고, 없으면 즉시 예외를 던진다.
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new EntityNotFoundException("사용자를 찾을 수 없습니다."));
+        // 1) 사용자는 인증 필터(JwtAuthenticationFilter)가 존재·ACTIVE 를 이미 확인했으므로 SELECT 없이 참조만 쓴다.
+        //    (서비스를 직접 부르며 없는 사용자를 넘기면 INSERT 시 FK 위반으로 실패하고 롤백된다.) 좌석은 조회하고 없으면 예외.
+        User user = userRepository.getReferenceById(userId);
 
         List<Long> sortedSeatIds = seatIds.stream()
                 .distinct()
