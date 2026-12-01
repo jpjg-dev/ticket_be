@@ -4,7 +4,7 @@
 
 | 항목 | 변경 | 전 | 후 | 회귀 테스트 |
 | --- | --- | --- | --- | --- |
-| P1 OSIV | `spring.jpa.open-in-view: false` | 좌석 조회 커넥션이 응답 본문 작성 뒤까지 유지(7.0ms) | 컨트롤러 종료 전 반환(3.6ms) | `SeatConnectionLifetimeProbeTest`, `PaymentServiceIntegrationTest.confirmTx2*` |
+| P1 OSIV | `spring.jpa.open-in-view: false` | 좌석 조회 커넥션이 응답 본문 작성 뒤까지 유지(7.0ms) | 컨트롤러 종료 전 반환(3.6ms) | `OsivDisabledReadApiRegressionTest`(yaml 설정 검증), `PaymentServiceIntegrationTest.confirmTx2*`, 수치는 `SeatConnectionLifetimeProbeTest` 출력 |
 | P2 예약 생성 | 좌석 조회에 회차·공연 `join fetch`, 사용자 `getReferenceById` | SQL 9 (좌석 2개) | SQL 6 | `ReservationCreationQueryCountTest` (상한 6) |
 | P3 마이페이지 | `existsById` 제거 | SQL 4 (인증 조회 포함) | SQL 3 | `OsivDisabledReadApiRegressionTest` (상한 4→3) |
 | P4 Outbox 백로그 | 집계에 `WHERE status IN ('PENDING','HOLD_MANUAL')` | 17.7ms, 병렬 Seq Scan, 버퍼 3,279 | 0.20ms, 기존 인덱스 Bitmap, 버퍼 105 | `OutboxBacklogQueryPlanProbeTest`(재현용, 기본 실행 제외) |

@@ -51,8 +51,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+// open-in-view 는 여기서 덮어쓰지 않는다 — application.yaml 의 spring.jpa.open-in-view=false 를 그대로 읽어
+// assertOsivDisabled 가 운영 설정을 지킨다(켜면 결제 tx2 가 낡은 엔티티로 덮어쓰는 위험, PaymentServiceIntegrationTest.confirmTx2*).
 @SpringBootTest(properties = {
-        "spring.jpa.open-in-view=false",
         "spring.jpa.properties.hibernate.generate_statistics=true",
         "spring.jpa.properties.hibernate.session.events.log=false"
 })

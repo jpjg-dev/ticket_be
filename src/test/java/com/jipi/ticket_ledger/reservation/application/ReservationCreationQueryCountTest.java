@@ -80,6 +80,8 @@ class ReservationCreationQueryCountTest extends PostgresTestContainerSupport {
         Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> persistFixture());
 
         // HTTP 경로에서는 인증 필터가 존재·ACTIVE 사용자를 먼저 확인하므로 도달하지 않는다(삭제 경로도 없음).
+        // 그룹 INSERT(FK) 에서 좌석 선점 전에 실패하므로, 아래 단언은 롤백보다 "좌석이 건드려지지 않음" 을 확인한다.
+        // 이 클래스가 남긴 행은 다음 테스트 클래스 시작 시 TestDatabaseResetListener 가 비운다.
         assertThrows(DataIntegrityViolationException.class,
                 () -> reservationService.createReservation(Long.MAX_VALUE, fixture.scheduleId(), fixture.seatIds()));
 

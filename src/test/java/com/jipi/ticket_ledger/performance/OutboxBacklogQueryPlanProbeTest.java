@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * <p>
  * 실행: {@code OUTBOX_BACKLOG_EXPLAIN=true ./gradlew test --tests "*OutboxBacklogQueryPlanProbeTest"}
  * 결과: {@code build/reports/outbox-backlog-explain.txt}
+ * <p>
+ * 단독 실행용(20만 행 시드). 집계 SQL 은 운영 BACKLOG_SQL 을 옮겨 적은 것이라(:now → now()) 운영 SQL 을 바꾸면 함께 맞춘다.
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "OUTBOX_BACKLOG_EXPLAIN", matches = "true")

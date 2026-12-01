@@ -353,7 +353,9 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         PaymentStatus finalStatus = confirmWhileAnotherTransactionMovesToReview(true);
 
         // 운영 설정은 OSIV 를 끈다(spring.jpa.open-in-view=false). 이 테스트는 켰을 때의 위험을 근거로 남긴다.
-        assertEquals(PaymentStatus.APPROVED, finalStatus);
+        assertEquals(PaymentStatus.APPROVED, finalStatus,
+                "이 테스트가 실패하면 Hibernate 의 락 재조회 동작(관리 중 엔티티 상태를 다시 읽지 않음)이 바뀐 것이다. "
+                        + "실제 회귀 방어는 OSIV 끔 테스트(confirmTx2SeesConcurrentChangeWithoutOsiv)다.");
     }
 
     /**

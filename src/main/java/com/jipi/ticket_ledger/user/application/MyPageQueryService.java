@@ -8,7 +8,7 @@ import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroupStatus;
 import com.jipi.ticket_ledger.reservation.domain.ReservationRepository;
-import com.jipi.ticket_ledger.user.application.model.ResponseMyPageDTO;
+import com.jipi.ticket_ledger.user.application.model.ResponseMyPageDTO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -21,7 +21,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @Slf4j
 public class MyPageQueryService {
-
+
     private final ReservationRepository reservationRepository;
     private final PaymentRepository paymentRepository;
     private final MyPageResponseMapper responseMapper;
