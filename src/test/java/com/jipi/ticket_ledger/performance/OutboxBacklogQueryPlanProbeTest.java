@@ -76,7 +76,7 @@ class OutboxBacklogQueryPlanProbeTest extends PostgresTestContainerSupport {
         long userId = jdbcTemplate.queryForObject("SELECT id FROM users WHERE email = 'outbox-probe@test.com'", Long.class);
         jdbcTemplate.update("""
                 INSERT INTO reservation_groups (created_at, expires_at, user_id, status)
-                SELECT now(), now(), ?, 'CONFIRMED' FROM generate_series(1, ?)""", userId, EVENTS);
+                SELECT now(), now() + interval '10 minutes', ?, 'CONFIRMED' FROM generate_series(1, ?)""", userId, EVENTS);
         long firstGroup = jdbcTemplate.queryForObject("SELECT max(id) FROM reservation_groups", Long.class) - EVENTS + 1;
         jdbcTemplate.update("""
                 INSERT INTO payments (amount, vat_amount, total_amount, requested_at, reservation_group_id, currency, status, order_id)
