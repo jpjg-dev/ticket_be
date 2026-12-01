@@ -57,11 +57,12 @@ class DomainCheckConstraintMigrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("스키마: 값 범위 CHECK(좌석 가격 >= 0, 결제 금액 > 0, 회차 종료 > 시작, 이메일 소문자)와 outbox payload_hash NOT NULL")
+    @DisplayName("스키마: 값 범위 CHECK(좌석 가격 >= 0, 결제 금액 > 0, 회차 종료 > 시작, 예매 만료 > 생성(V9), 이메일 소문자)와 outbox payload_hash NOT NULL")
     void rangeChecksAndNotNull() {
         assertTrue(constraintDefinition("seats_price_check").contains("price >= 0"));
         assertTrue(constraintDefinition("payments_amount_check").contains("amount > 0"));
         assertTrue(constraintDefinition("schedules_end_after_start_check").contains("end_at > start_at"));
+        assertTrue(constraintDefinition("reservation_groups_expires_after_created_check").contains("expires_at > created_at"));
         assertTrue(constraintDefinition("users_email_lowercase_check").contains("lower"));
         assertEquals("NO", jdbcTemplate.queryForObject("""
                 SELECT is_nullable FROM information_schema.columns

@@ -339,7 +339,11 @@ public class DataInitializer implements ApplicationRunner {
                 ? now.minus(Duration.ofMinutes(1))
                 : now.plus(Duration.ofMinutes(10));
 
-        ReservationGroup group = reservationGroupRepository.save(new ReservationGroup(user, now, expiresAt));
+        // EXPIRED 그룹은 보류 시간(10분)이 지난 그룹으로 만든다: 생성 now-11분, 만료 now-1분(V9 expires_at > created_at).
+        Instant createdAt = seed.status == ReservationGroupStatus.EXPIRED
+                ? now.minus(Duration.ofMinutes(11))
+                : now;
+        ReservationGroup group = reservationGroupRepository.save(new ReservationGroup(user, createdAt, expiresAt));
         List<Seat> seatsForGroup = new ArrayList<>();
         for (int i = 0; i < seed.seatCount; i++) {
             seatsForGroup.add(nextSeat(seatPool, cursor, bookedSeatIds));
