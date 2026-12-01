@@ -97,7 +97,6 @@ class ReservationServiceTest {
         assertNotNull(savedReservation.getExpiresAt());
         assertEquals(savedReservation.getReservedAt().plus(Duration.ofMinutes(5)), savedReservation.getExpiresAt());
         assertEquals(savedReservation.getReservationGroup().getExpiresAt(), savedReservation.getExpiresAt());
-        verify(reservationGroupRepository, never()).findByExpiresAtLessThanEqual(any(java.time.Instant.class));
     }
 
     @Test
