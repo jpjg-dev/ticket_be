@@ -1869,7 +1869,9 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         scheduleIds.add(schedule.getId());
 
         Instant expiresAt = expiredReservation ? occurredAt.minusSeconds(60) : occurredAt.plusSeconds(300);
-        ReservationGroup reservationGroup = reservationGroupRepository.save(new ReservationGroup(user, occurredAt, expiresAt));
+        // 만료 그룹은 보류 시간(300초)이 지난 그룹으로 만든다(V9 expires_at > created_at).
+        Instant createdAt = expiredReservation ? expiresAt.minusSeconds(300) : occurredAt;
+        ReservationGroup reservationGroup = reservationGroupRepository.save(new ReservationGroup(user, createdAt, expiresAt));
         reservationGroupIds.add(reservationGroup.getId());
 
         java.util.List<Long> fixturesavedReservationIds = new java.util.ArrayList<>();

@@ -216,7 +216,7 @@ PG 승인/취소 요청 후 서버가 응답을 받지 못한 경우에는 `orde
 | `users` | `role`·`status` CHECK. 이메일 소문자 CHECK(`email = lower(email)`) |
 | `seats` | `status` CHECK, `price >= 0` |
 | `schedules` | `end_at > start_at` |
-| `reservation_groups`, `reservations` | `status` CHECK |
+| `reservation_groups`, `reservations` | `status` CHECK. 예매 묶음은 `expires_at > created_at`(V9, 보류 시간 > 0) |
 | `payments` | `amount > 0`. 0원 결제는 PG 승인 대상이 아닙니다. `Payment` 생성자가 먼저 0원 이하를 거절해 400으로 응답합니다(좌석 가격은 0 이상 허용, 무료석 결제 흐름은 없음). |
 | `payment_outbox_events` | `payload_hash` NOT NULL. 엔티티 생성 시에도 null이면 바로 실패합니다. |
 | 결제 감사(`payment_manual_resolution_audit`, `payment_outbox_requeue_audit`) | `payment_id` → `payments(id)` FK. `admin_user_id`와 requeue 감사의 `event_id`에는 걸지 않습니다. 관리자 계정·outbox 보존 정리와 감사 보존을 분리하기 위해서입니다. |
@@ -265,6 +265,7 @@ SELECT COUNT(*) FROM users WHERE role NOT IN ('ROLE_ADMIN', 'ROLE_USER') OR stat
 SELECT COUNT(*) FROM seats WHERE status NOT IN ('AVAILABLE', 'HELD', 'BOOKED');
 SELECT COUNT(*) FROM reservation_groups WHERE status NOT IN ('PENDING', 'CONFIRMED', 'CANCELED', 'EXPIRED');
 SELECT COUNT(*) FROM reservations WHERE status NOT IN ('PENDING', 'CONFIRMED', 'CANCELED', 'EXPIRED');
+SELECT COUNT(*) FROM reservation_groups WHERE expires_at <= created_at; -- V9
 SELECT COUNT(*) FROM payments WHERE amount <= 0;
 SELECT COUNT(*) FROM schedules WHERE end_at <= start_at;
 SELECT COUNT(*) FROM seats WHERE price < 0;
