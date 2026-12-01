@@ -39,14 +39,18 @@ public class PaymentApiController {
         return ReadyPaymentResponse.from(result);
     }
 
-    @Operation(summary = "결제 승인 확인", description = "토스 결제 성공 후 paymentKey, orderId, amount로 결제를 승인합니다.")
+    @Operation(summary = "결제 승인 확인", description = "토스 결제 성공 후 paymentKey, orderId, amount로 결제를 승인합니다. 본인 주문이 아니면 403.")
     @PostMapping("/confirm")
-    public ConfirmPaymentResponse confirmPayment(@RequestBody @Valid ConfirmPaymentRequest request) {
+    public ConfirmPaymentResponse confirmPayment(@RequestBody @Valid ConfirmPaymentRequest request,
+                                                 @AuthenticationPrincipal Long userId) {
         try {
+            // 소유자 검증이 가장 먼저 실행된다. 403(ForbiddenAccessException)은 아래 catch 대상이 아니므로
+            // 타인 주문으로는 동기 재조회(reconcile) 경로에도 들어가지 않는다.
             PaymentStatusResult result = paymentService.confirmPaymentResult(
                     request.paymentKey(),
                     request.orderId(),
-                    request.amount()
+                    request.amount(),
+                    userId
             );
             return ConfirmPaymentResponse.from(result);
         } catch (PaymentGatewayException | IllegalStateException e) {

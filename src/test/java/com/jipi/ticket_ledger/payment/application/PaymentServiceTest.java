@@ -147,7 +147,7 @@ class PaymentServiceTest {
         when(reservationRepository.findByReservationGroupIdWithSeat(1L)).thenReturn(List.of(reservation));
         when(paymentRepository.findByReservationGroupIdForUpdate(1L)).thenReturn(Optional.of(existingPayment));
 
-        Payment readyPayment = paymentService.readyPayment(1L);
+        Payment readyPayment = paymentService.readyPayment(1L, OWNER_ID);
 
         assertSame(existingPayment, readyPayment);
         InOrder lockOrder = inOrder(paymentRepository, reservationGroupRepository);
@@ -172,7 +172,7 @@ class PaymentServiceTest {
         when(paymentRepository.save(org.mockito.ArgumentMatchers.any(Payment.class)))
                 .thenThrow(new DataIntegrityViolationException("unique constraint"));
 
-        Payment readyPayment = paymentService.readyPayment(1L);
+        Payment readyPayment = paymentService.readyPayment(1L, OWNER_ID);
 
         assertSame(existingPayment, readyPayment);
     }

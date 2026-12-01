@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.user.presentation;
 
+import com.jipi.ticket_ledger.global.exception.ForbiddenAccessException;
 import com.jipi.ticket_ledger.auth.infrastructure.JwtTokenProvider;
 import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
 import com.jipi.ticket_ledger.global.exception.GlobalExceptionHandler;
@@ -133,15 +134,15 @@ class UserControllerTest {
     }
 
     @Test
-    @DisplayName("GET /api/v1/users/{userId}: 다른 사용자 조회 예외는 409로 반환한다")
+    @DisplayName("GET /api/v1/users/{userId}: 다른 사용자 조회는 결제 쪽과 같은 403(FORBIDDEN)으로 반환한다")
     void getUserInfoForbiddenOtherUser() throws Exception {
         when(myPageQueryService.getUserInfo(2L, 1L))
-                .thenThrow(new IllegalStateException("잘못된 접근 입니다."));
+                .thenThrow(new ForbiddenAccessException("잘못된 접근 입니다."));
         SecurityContextHolder.getContext().setAuthentication(authenticationPrincipal(1L));
 
         mockMvc.perform(get("/api/v1/users/2"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("ILLEGAL_STATE"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
                 .andExpect(jsonPath("$.message").value("잘못된 접근 입니다."));
 
         verify(myPageQueryService).getUserInfo(2L, 1L);

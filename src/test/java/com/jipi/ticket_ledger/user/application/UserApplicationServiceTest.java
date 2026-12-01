@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.user.application;
 
+import com.jipi.ticket_ledger.global.exception.ForbiddenAccessException;
 import com.jipi.ticket_ledger.event.domain.Event;
 import com.jipi.ticket_ledger.event.domain.Schedule;
 import com.jipi.ticket_ledger.payment.domain.Payment;
@@ -32,6 +33,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -203,11 +205,12 @@ class UserApplicationServiceTest {
     }
 
     @Test
-    @DisplayName("getUserInfo: 다른 사용자의 마이페이지를 조회하면 예외가 발생한다")
+    @DisplayName("getUserInfo: 다른 사용자의 마이페이지는 존재 여부와 무관하게 403(ForbiddenAccessException) — id 열거 차단")
     void getUserInfoForbiddenOtherUser() {
-        when(userRepository.existsById(2L)).thenReturn(true);
-
-        assertThrows(IllegalStateException.class, () -> myPageQueryService.getUserInfo(2L, 1L));
+        assertThrows(ForbiddenAccessException.class, () -> myPageQueryService.getUserInfo(2L, 1L));
+        // 없는 사용자 id 여도 404 가 아니라 같은 403 이다(존재 확인보다 소유자 비교가 먼저).
+        assertThrows(ForbiddenAccessException.class, () -> myPageQueryService.getUserInfo(404L, 1L));
+        verify(userRepository, never()).existsById(any());
         verify(paymentRepository, never()).findByReservationGroupUserIdAndStatusIn(
                 eq(2L),
                 eq(MYPAGE_PAYMENT_STATUSES),

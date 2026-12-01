@@ -19,6 +19,10 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     Optional<Payment> findByOrderId(String orderId);
 
+    // confirm 소유자 검증용: 엔티티 로드 없이 주문 소유자 id 만 한 번에 읽는다(주문이 없으면 empty).
+    @Query("select p.reservationGroup.user.id from Payment p where p.orderId = :orderId")
+    Optional<Long> findOwnerUserIdByOrderId(@Param("orderId") String orderId);
+
     long countByStatus(PaymentStatus status);
 
     // 회색지대 장기 체류 관측용: 가장 오래된 진입 시각. 대상이 없으면 empty.

@@ -40,7 +40,9 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -102,7 +104,7 @@ class PaymentApiControllerTest {
     @Test
     @DisplayName("결제 승인 확인 성공 시 200을 반환한다")
     void confirmPaymentSuccess() throws Exception {
-        when(paymentService.confirmPaymentResult(anyString(), anyString(), anyInt())).thenReturn(
+        when(paymentService.confirmPaymentResult(anyString(), anyString(), anyInt(), eq(100L))).thenReturn(
                 new PaymentStatusResult(1L, "order-1", PaymentStatus.APPROVED,
                         ReservationStatus.CONFIRMED, SeatStatus.BOOKED));
 
@@ -147,6 +149,23 @@ class PaymentApiControllerTest {
                         .content("{\"reservationGroupId\":1}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    @DisplayName("다른 사용자의 주문을 승인하면 403을 반환하고 동기 재조회(reconcile)를 타지 않는다")
+    void confirmPaymentForbidden() throws Exception {
+        doThrow(new ForbiddenAccessException("잘못된 접근 입니다."))
+                .when(paymentService).confirmPaymentResult("pay-key", "order-1", 110000, 100L);
+
+        mockMvc.perform(post("/api/v1/payments/confirm")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"paymentKey": "pay-key", "orderId": "order-1", "amount": 110000}
+                                """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        verifyNoInteractions(paymentRecoveryService);
     }
 
     @Test

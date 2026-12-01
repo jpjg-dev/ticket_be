@@ -159,8 +159,8 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     void readyPaymentCreateAndReuse() {
         Fixture fixture = createPendingReservationFixture(false);
 
-        Payment first = paymentService.readyPayment(fixture.reservationGroupId);
-        Payment second = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment first = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
+        Payment second = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
 
         paymentIds.add(first.getId());
 
@@ -190,7 +190,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
                 futures.add(executor.submit(() -> {
                     readyLatch.countDown();
                     startLatch.await();
-                    return paymentService.readyPayment(fixture.reservationGroupId).getId();
+                    return paymentService.readyPayment(fixture.reservationGroupId, fixture.userId).getId();
                 }));
             }
 
@@ -251,7 +251,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
             Future<Boolean> readyFuture = executor.submit(() -> {
                 startLatch.await();
                 try {
-                    paymentService.readyPayment(fixture.reservationGroupId);
+                    paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
                     return true;
                 } catch (IllegalStateException expected) {
                     return false;
@@ -290,7 +290,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         Fixture fixture = createPendingReservationFixture(true);
 
         assertThrows(IllegalStateException.class,
-                () -> paymentService.readyPayment(fixture.reservationGroupId));
+                () -> paymentService.readyPayment(fixture.reservationGroupId, fixture.userId));
 
         Reservation updatedReservation = reservationRepository.findById(fixture.firstReservationId).orElseThrow();
         Seat updatedSeat = seatRepository.findById(fixture.seatId).orElseThrow();
@@ -301,10 +301,39 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
+    @DisplayName("confirmPaymentResult: 타인 주문 승인은 403, 결제는 READY 그대로이고 PG 를 호출하지 않는다")
+    void confirmPaymentResultRejectsNonOwnerBeforeAnySideEffect() {
+        Fixture fixture = createPendingReservationFixture(false);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
+        paymentIds.add(ready.getId());
+        int totalAmountWithVat = amountWithVat(ready.getAmount());
+
+        assertThrows(ForbiddenAccessException.class, () -> paymentService.confirmPaymentResult(
+                "pay-key-stranger", ready.getOrderId(), totalAmountWithVat, fixture.userId + 999_999L));
+        assertThrows(ForbiddenAccessException.class, () -> paymentService.confirmPaymentResult(
+                "pay-key-anonymous", ready.getOrderId(), totalAmountWithVat, null));
+
+        assertEquals(PaymentStatus.READY, paymentRepository.findById(ready.getId()).orElseThrow().getStatus());
+        verifyNoInteractions(paymentGateway);
+    }
+
+    @Test
+    @DisplayName("readyPayment: 요청자가 없거나(null) 타인이면 403 — 소유자 검증을 건너뛰는 경로가 없다")
+    void readyPaymentRejectsMissingOrForeignRequester() {
+        Fixture fixture = createPendingReservationFixture(false);
+
+        assertThrows(ForbiddenAccessException.class,
+                () -> paymentService.readyPayment(fixture.reservationGroupId, null));
+        assertThrows(ForbiddenAccessException.class,
+                () -> paymentService.readyPayment(fixture.reservationGroupId, fixture.userId + 999_999L));
+        assertTrue(paymentRepository.findByReservationGroupId(fixture.reservationGroupId).isEmpty());
+    }
+
+    @Test
     @DisplayName("confirmPayment: 실제 DB에서 결제 승인 시 Payment/Reservation/Seat 상태가 함께 확정된다")
     void confirmPaymentSuccess() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -336,7 +365,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("confirmPayment: confirm breaker OPEN admission은 실제 DB의 READY 상태를 보존한다")
     void confirmPaymentOpenCircuitAdmissionKeepsReadyInDatabase() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         CircuitBreaker confirmCircuit = circuitBreakerRegistry.circuitBreaker("paymentConfirm");
         confirmCircuit.transitionToForcedOpenState();
@@ -361,7 +390,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("confirmPayment: 동일 orderId 승인 동시 요청은 중복 결제를 만들지 않고 확정 상태로 수렴한다")
     void confirmPaymentDuplicateRequestConvergesWithoutDuplicatePayment() throws Exception {
         Fixture fixture = createPendingReservationFixture(false, 2);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
         CountDownLatch startLatch = new CountDownLatch(1);
@@ -438,7 +467,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         ReflectionTestUtils.setField(reservationGroup, "expiresAt", expiresAt);
         reservationGroupRepository.saveAndFlush(reservationGroup);
 
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
         CountDownLatch confirmReachedPg = new CountDownLatch(1);
@@ -551,7 +580,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("confirmPayment: PG 응답 타임아웃이어도 조회 결과가 DONE이면 실제 DB 상태를 승인으로 확정한다")
     void confirmPaymentReconcileAfterTimeout() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -584,7 +613,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("recoverConfirmingPayments: 오래된 CONFIRMING 결제는 PG DONE 조회 결과로 승인 상태에 수렴한다")
     void recoverConfirmingPaymentDone() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -627,7 +656,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("recoverConfirmingPayments: PG 처리 중이면 유지하고 다음 조회가 DONE일 때 승인 상태로 수렴한다")
     void recoverConfirmingPaymentProcessingThenDone() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -684,12 +713,12 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("recoverConfirmingPayments: 설정된 batch-size 만큼만 오래된 CONFIRMING 결제를 보정한다")
     void recoverConfirmingPaymentsUsesConfiguredBatchSize() {
         Fixture firstFixture = createPendingReservationFixture(false);
-        Payment firstReady = paymentService.readyPayment(firstFixture.reservationGroupId);
+        Payment firstReady = paymentService.readyPayment(firstFixture.reservationGroupId, firstFixture.userId);
         paymentIds.add(firstReady.getId());
         int firstTotalAmountWithVat = amountWithVat(firstReady.getAmount());
 
         Fixture secondFixture = createPendingReservationFixture(false);
-        Payment secondReady = paymentService.readyPayment(secondFixture.reservationGroupId);
+        Payment secondReady = paymentService.readyPayment(secondFixture.reservationGroupId, secondFixture.userId);
         paymentIds.add(secondReady.getId());
 
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
@@ -860,7 +889,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
 
         // 정상 결제(B): DONE + 좌석 유효 → 정상적으로 보정되어야 한다
         Fixture fixtureB = createPendingReservationFixture(false);
-        Payment healthy = paymentService.readyPayment(fixtureB.reservationGroupId);
+        Payment healthy = paymentService.readyPayment(fixtureB.reservationGroupId, fixtureB.userId);
         paymentIds.add(healthy.getId());
         int totalAmountWithVat = amountWithVat(healthy.getAmount());
         tx.executeWithoutResult(status -> {
@@ -893,7 +922,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("recoverConfirmingPayments: PG DONE이지만 금액이 불일치하면 환불 후 FAILED로 정리하고 좌석을 푼다")
     void recoverConfirmingPaymentDoneButAmountMismatchRefunds() {
         Fixture fixture = createPendingReservationFixture(false); // 유효한 예약, 좌석은 HELD
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -936,7 +965,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("recoverConfirmingPayments: PG 조회 orderId 불일치면 CONFIRM_REVIEW 로 격리하고 다음 주기에는 PG 를 다시 조회하지 않는다")
     void recoverConfirmingPaymentOrderIdMismatchMovesToConfirmReview() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -983,7 +1012,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("컨트롤러 confirm: 서비스 재조회까지 실패해 CONFIRMING으로 남아도 동기 재조회가 DONE이면 APPROVED를 반환한다")
     void confirmControllerReconcilesConfirmingToApproved() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1004,7 +1033,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         // 실제 HTTP 요청의 OSIV 세션을 흉내내기 위해 트랜잭션 경계 안에서 컨트롤러를 호출한다(응답의 lazy 연관 로딩).
         ConfirmPaymentResponse response = new TransactionTemplate(transactionManager).execute(status ->
                 payMentController.confirmPayment(
-                        new ConfirmPaymentRequest("pay-key-ctrl-reconcile", ready.getOrderId(), totalAmountWithVat)));
+                        new ConfirmPaymentRequest("pay-key-ctrl-reconcile", ready.getOrderId(), totalAmountWithVat), fixture.userId));
 
         Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
         Seat seat = seatRepository.findById(fixture.seatId).orElseThrow();
@@ -1018,7 +1047,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("컨트롤러 confirm: PG가 끝까지 응답하지 않으면 500 대신 CONFIRMING 상태를 반환하고 스케줄러에 위임한다")
     void confirmControllerReturnsConfirmingWhenPgStillDown() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1031,7 +1060,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
 
         ConfirmPaymentResponse response = new TransactionTemplate(transactionManager).execute(status ->
                 payMentController.confirmPayment(
-                        new ConfirmPaymentRequest("pay-key-ctrl-down", ready.getOrderId(), totalAmountWithVat)));
+                        new ConfirmPaymentRequest("pay-key-ctrl-down", ready.getOrderId(), totalAmountWithVat), fixture.userId));
 
         Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
         Seat seat = seatRepository.findById(fixture.seatId).orElseThrow();
@@ -1054,7 +1083,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         paymentIds.add(ready.getId());
 
         assertThrows(IllegalStateException.class, () -> payMentController.confirmPayment(
-                new ConfirmPaymentRequest("pay-key-ctrl-expired", ready.getOrderId(), amountWithVat(fixture.price))));
+                new ConfirmPaymentRequest("pay-key-ctrl-expired", ready.getOrderId(), amountWithVat(fixture.price)), fixture.userId));
 
         Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
         assertEquals(PaymentStatus.READY, payment.getStatus());
@@ -1090,7 +1119,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("confirmPayment: 결제 금액이 다르면 예외가 발생하고 트랜잭션 롤백으로 READY 상태가 유지된다")
     void confirmPaymentAmountMismatch() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
 
         assertThrows(IllegalStateException.class,
@@ -1109,7 +1138,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("confirmPayment: PG 승인 응답 금액이 다르면 예외가 발생하고 CONFIRMING/PENDING/HELD가 유지된다")
     void confirmPaymentRejectsPgAmountMismatch() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1133,7 +1162,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("confirmPayment: PG 승인 응답 통화가 다르면 예외가 발생하고 CONFIRMING/PENDING/HELD가 유지된다")
     void confirmPaymentRejectsPgCurrencyMismatch() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1157,7 +1186,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("confirmPayment: PG 승인 응답 결제키가 다르면 예외가 발생하고 CONFIRMING/PENDING/HELD가 유지된다")
     void confirmPaymentRejectsPgPaymentKeyMismatch() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1181,7 +1210,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("confirmPayment: PG 승인 응답 주문번호가 다르면 예외가 발생하고 CONFIRMING/PENDING/HELD가 유지된다")
     void confirmPaymentRejectsPgOrderIdMismatch() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1205,7 +1234,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("confirmPayment: PG 승인 응답 상태가 DONE이 아니면 예외가 발생하고 CONFIRMING/PENDING/HELD가 유지된다")
     void confirmPaymentRejectsPgStatusMismatch() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1236,7 +1265,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("cancelPayment: PG 응답 타임아웃이어도 조회 결과가 CANCELED면 실제 DB 상태를 취소로 확정한다")
     void cancelPaymentReconcileAfterTimeout() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1279,7 +1308,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("cancelPayment: 동일 paymentId 취소 동시 요청은 같은 멱등키로 PG를 재호출해도 취소 상태로 수렴한다")
     void cancelPaymentDuplicateRequestConvergesWithSameIdempotencyKey() throws Exception {
         Fixture fixture = createPendingReservationFixture(false, 2);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1408,7 +1437,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("cancelPayment: READY 결제는 취소할 수 없고 PG를 호출하지 않는다")
     void cancelPaymentRejectsReadyPayment() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
 
         assertThrows(IllegalStateException.class,
@@ -1422,7 +1451,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("cancelPayment: paymentKey가 없는 APPROVED 결제는 취소할 수 없고 PG를 호출하지 않는다")
     void cancelPaymentRejectsApprovedPaymentWithoutPaymentKey() {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment approvedWithoutPaymentKey = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment approvedWithoutPaymentKey = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(approvedWithoutPaymentKey.getId());
         ReflectionTestUtils.setField(approvedWithoutPaymentKey, "status", PaymentStatus.APPROVED);
         paymentRepository.save(approvedWithoutPaymentKey);
@@ -1680,7 +1709,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     @DisplayName("group 결제 승인/취소 시 묶음 안의 모든 예약과 좌석 상태가 함께 전이된다")
     void confirmAndCancelPaymentForReservationGroup() {
         Fixture fixture = createPendingReservationFixture(false, 2);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
@@ -1809,7 +1838,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
 
     private ApprovedPaymentFixture createApprovedPaymentFixture(String paymentKey) {
         Fixture fixture = createPendingReservationFixture(false);
-        Payment ready = paymentService.readyPayment(fixture.reservationGroupId);
+        Payment ready = paymentService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
 
