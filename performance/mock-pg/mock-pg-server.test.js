@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { after, before, test } = require("node:test");
 
-const { createMockPgServer } = require("./mock-pg-server");
+const { createMockPgServer, parseDelayMs } = require("./mock-pg-server");
 
 let server;
 let baseUrl;
@@ -83,3 +83,41 @@ function confirm(body, idempotencyKey) {
   });
 }
 
+
+test("parseDelayMs defaults to 0 and rejects invalid values", () => {
+  assert.equal(parseDelayMs(undefined), 0);
+  assert.equal(parseDelayMs(""), 0);
+  assert.equal(parseDelayMs("500"), 500);
+  assert.throws(() => parseDelayMs("-1"));
+  assert.throws(() => parseDelayMs("1.5"));
+  assert.throws(() => parseDelayMs("abc"));
+  assert.throws(() => parseDelayMs(" "));
+  assert.throws(() => parseDelayMs("0x10"));
+  assert.throws(() => parseDelayMs("1e3"));
+  assert.throws(() => parseDelayMs("2147483648"));
+});
+
+test("createMockPgServer rejects an invalid delay", () => {
+  assert.throws(() => createMockPgServer({ delayMs: -1 }));
+});
+
+test("POST /v1/payments/confirm waits for the configured delay before approving", async () => {
+  const delayMs = 200;
+  const delayedServer = createMockPgServer({ delayMs });
+  await new Promise((resolve) => delayedServer.listen(0, "127.0.0.1", resolve));
+  try {
+    const startedAt = Date.now();
+    const response = await fetch(`http://127.0.0.1:${delayedServer.address().port}/v1/payments/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": "confirm:delayed" },
+      body: JSON.stringify({ paymentKey: "delayed-key", orderId: "delayed-order", amount: 1000 }),
+    });
+    const elapsedMs = Date.now() - startedAt;
+
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).status, "DONE");
+    assert.ok(elapsedMs >= delayMs - 5, `elapsed ${elapsedMs}ms < delay ${delayMs}ms`);
+  } finally {
+    await new Promise((resolve) => delayedServer.close(resolve));
+  }
+});

@@ -224,7 +224,7 @@ entry TTL > max expected backlog / minimum admission rate + safety margin
 성능 테스트 전제:
 
 - 백엔드는 `dev,perf` 프로필로 실행합니다.
-- Mock PG는 `127.0.0.1:18080`에서 실행합니다.
+- Mock PG는 `127.0.0.1:18080`에서 실행합니다. `MOCK_PG_DELAY_MS`(기본 0)를 주면 승인 응답을 그만큼 늦춰 PG 지연을 흉내 냅니다(승인 엔드포인트만 있음).
 - 성능 테스트 사용자 풀은 `performance/data/perf-users.json`에 준비합니다.
 
 ```powershell
