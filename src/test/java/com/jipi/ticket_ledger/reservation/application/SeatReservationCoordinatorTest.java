@@ -10,7 +10,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+
+import java.sql.SQLException;
 
 import java.util.List;
 
@@ -66,6 +70,38 @@ class SeatReservationCoordinatorTest {
         verify(reservationService).createReservation(1L, 5L, List.of(10L));
         verify(reservationService, never()).createReservationWithPessimisticLock(any(), any(), any());
         verify(lockHandle).close();
+    }
+
+    @Test
+    void convertsActiveSeatUniqueViolationToImmediateSeatConflict() {
+        SeatReservationCoordinator coordinator = coordinator();
+        when(seatLockManager.acquire(List.of(10L))).thenReturn(lockHandle);
+        when(reservationService.createReservation(1L, 5L, List.of(10L)))
+                .thenThrow(integrityViolation(SeatReservationCoordinator.ACTIVE_SEAT_CONSTRAINT));
+
+        assertThrows(SeatLockBusyException.class, () -> coordinator.createReservation(1L, 5L, List.of(10L)));
+
+        verify(reservationService, never()).createReservationWithPessimisticLock(any(), any(), any());
+        verify(lockHandle).close();
+    }
+
+    @Test
+    void rethrowsOtherIntegrityViolations() {
+        SeatReservationCoordinator coordinator = coordinator();
+        when(seatLockManager.acquire(List.of(10L))).thenReturn(lockHandle);
+        DataIntegrityViolationException other = integrityViolation("fkb5g9io5h54iwl2inkno50ppln");
+        when(reservationService.createReservation(1L, 5L, List.of(10L))).thenThrow(other);
+
+        DataIntegrityViolationException thrown = assertThrows(DataIntegrityViolationException.class,
+                () -> coordinator.createReservation(1L, 5L, List.of(10L)));
+
+        assertEquals(other, thrown);
+        verify(lockHandle).close();
+    }
+
+    private static DataIntegrityViolationException integrityViolation(String constraintName) {
+        return new DataIntegrityViolationException("could not execute statement",
+                new ConstraintViolationException("duplicate key", new SQLException("duplicate key", "23505"), constraintName));
     }
 
     @Test

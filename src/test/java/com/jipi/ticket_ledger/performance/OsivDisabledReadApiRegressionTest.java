@@ -214,8 +214,7 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
         Seat expiredSeat = new Seat(schedule, "EXPIRED-1", "VIP", 100_000, now);
         expiredSeat.hold();
         ReservationGroup expiredGroup = new ReservationGroup(user, now.minusSeconds(60), now.minusSeconds(1));
-        Reservation expiredReservation = new Reservation(user, expiredSeat, expiredGroup,
-                now.minusSeconds(60), now.minusSeconds(1));
+        Reservation expiredReservation = new Reservation(expiredSeat, expiredGroup, now.minusSeconds(60));
         Payment expiredPayment = new Payment(expiredGroup, 100_000, now.minusSeconds(60), "expired-order");
 
         Seat paidSeat = new Seat(schedule, "PAID-1", "R", 80_000, now);
@@ -223,7 +222,7 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
         paidSeat.book();
         ReservationGroup confirmedGroup = new ReservationGroup(user, now, now.plusSeconds(300));
         confirmedGroup.confirm();
-        Reservation confirmedReservation = new Reservation(user, paidSeat, confirmedGroup, now, now.plusSeconds(300));
+        Reservation confirmedReservation = new Reservation(paidSeat, confirmedGroup, now);
         confirmedReservation.confirm();
         Payment approvedPayment = new Payment(confirmedGroup, 80_000, now, "approved-order");
         approvedPayment.confirming(now);

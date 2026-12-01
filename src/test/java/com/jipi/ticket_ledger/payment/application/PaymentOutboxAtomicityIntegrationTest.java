@@ -263,7 +263,7 @@ class PaymentOutboxAtomicityIntegrationTest extends PostgresTestContainerSupport
         reservationGroupIds.add(group.getId());
 
         Reservation reservation = reservationRepository.save(
-                new Reservation(user, seat, group, occurredAt, occurredAt.plusSeconds(300))
+                new Reservation(seat, group, occurredAt)
         );
         reservationIds.add(reservation.getId());
 

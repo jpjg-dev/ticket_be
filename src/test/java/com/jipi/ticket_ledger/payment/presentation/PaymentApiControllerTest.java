@@ -306,7 +306,7 @@ class PaymentApiControllerTest {
         User user = new User("ready@test.com", "pw", "유저", now);
         ReservationGroup reservationGroup = new ReservationGroup(user, occurredAt, occurredAt.plusSeconds(300));
         org.springframework.test.util.ReflectionTestUtils.setField(reservationGroup, "id", 1L);
-        Reservation reservation = new Reservation(user, seat, reservationGroup, occurredAt, reservationGroup.getExpiresAt());
+        Reservation reservation = new Reservation(seat, reservationGroup, occurredAt);
         Payment payment = new Payment(reservationGroup, 100000, occurredAt, "order-1", "KRW");
 
         org.springframework.test.util.ReflectionTestUtils.setField(payment, "id", 1L);

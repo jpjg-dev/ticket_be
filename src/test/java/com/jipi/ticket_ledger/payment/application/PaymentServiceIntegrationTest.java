@@ -1891,7 +1891,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
             seatIds.add(seat.getId());
             fixtureSeatIds.add(seat.getId());
 
-            Reservation reservation = reservationRepository.save(new Reservation(user, seat, reservationGroup, occurredAt, expiresAt));
+            Reservation reservation = reservationRepository.save(new Reservation(seat, reservationGroup, occurredAt));
             savedReservationIds.add(reservation.getId());
             fixturesavedReservationIds.add(reservation.getId());
             totalPrice += seat.getPrice();

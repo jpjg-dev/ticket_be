@@ -30,7 +30,7 @@ class ReservationGroupTest {
         Seat seat = new Seat(schedule, "A-1", "VIP", 10000, NOW);
         seat.hold();
         ReservationGroup group = new ReservationGroup(user, NOW, NOW.plusSeconds(300));
-        Reservation reservation = new Reservation(user, seat, group, NOW, NOW.plusSeconds(300));
+        Reservation reservation = new Reservation(seat, group, NOW);
 
         Instant afterExpiry = NOW.plusSeconds(300 + secondsAfterExpiry);
         assertThrows(IllegalStateException.class,

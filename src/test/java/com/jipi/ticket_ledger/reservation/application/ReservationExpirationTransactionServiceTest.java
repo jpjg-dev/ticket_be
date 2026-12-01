@@ -170,8 +170,8 @@ class ReservationExpirationTransactionServiceTest {
         seat1.hold();
         seat2.hold();
 
-        Reservation reservation1 = new Reservation(user, seat1, group, occurredAt, group.getExpiresAt());
-        Reservation reservation2 = new Reservation(user, seat2, group, occurredAt, group.getExpiresAt());
+        Reservation reservation1 = new Reservation(seat1, group, occurredAt);
+        Reservation reservation2 = new Reservation(seat2, group, occurredAt);
         Payment payment = new Payment(group, 200000, occurredAt, "order-expire-group", "KRW");
         return new Fixture(group, List.of(reservation1, reservation2), payment);
     }

@@ -246,6 +246,6 @@ class PaymentRecoveryTransactionServiceTest {
         );
         Seat seat = new Seat(schedule, "A-1", "VIP", 10000, LocalDateTime.now());
         seat.hold();
-        return new Reservation(group.getUser(), seat, group, NOW.minusSeconds(1), expiresAt);
+        return new Reservation(seat, group, NOW.minusSeconds(1));
     }
 }

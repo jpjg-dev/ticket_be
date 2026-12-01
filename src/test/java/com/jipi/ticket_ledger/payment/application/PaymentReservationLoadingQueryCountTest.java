@@ -86,7 +86,7 @@ class PaymentReservationLoadingQueryCountTest extends PostgresTestContainerSuppo
             Seat seat = new Seat(schedule, "N1-" + index, "R", 10_000, now);
             seat.hold();
             entityManager.persist(seat);
-            entityManager.persist(new Reservation(user, seat, group, now, now.plusSeconds(300)));
+            entityManager.persist(new Reservation(seat, group, now));
         }
         entityManager.flush();
         return group.getId();
