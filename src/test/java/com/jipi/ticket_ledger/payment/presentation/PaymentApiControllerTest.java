@@ -13,6 +13,7 @@ import com.jipi.ticket_ledger.payment.application.model.ReadyPaymentResult;
 import com.jipi.ticket_ledger.payment.application.recovery.PaymentRecoveryService;
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
+import com.jipi.ticket_ledger.payment.presentation.dto.PaymentFailRedirectRequest;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationStatus;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
@@ -37,6 +38,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -183,12 +185,12 @@ class PaymentApiControllerTest {
     @Test
     @DisplayName("결제 취소 성공 시 200을 반환한다")
     void cancelPaymentSuccess() throws Exception {
-        when(paymentService.cancelPayment(anyLong(), anyString(), org.mockito.ArgumentMatchers.any()))
+        when(paymentService.cancelPayment(eq(1L), eq("사용자 요청 취소"), eq(100L)))
                 .thenReturn(PaymentStatus.CANCELED);
 
         mockMvc.perform(post("/api/v1/payments/1/cancel")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("\"사용자 요청 취소\""))
+                        .content("{\"cancelReason\":\"사용자 요청 취소\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paymentId").value(1))
                 .andExpect(jsonPath("$.paymentStatus").value("CANCELED"));
@@ -202,7 +204,7 @@ class PaymentApiControllerTest {
 
         mockMvc.perform(post("/api/v1/payments/1/cancel")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("\"사용자 요청 취소\""))
+                        .content("{\"cancelReason\":\"사용자 요청 취소\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paymentStatus").value("CANCELING"));
     }
@@ -215,7 +217,7 @@ class PaymentApiControllerTest {
 
         mockMvc.perform(post("/api/v1/payments/1/cancel")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("\"사용자 요청 취소\""))
+                        .content("{\"cancelReason\":\"사용자 요청 취소\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ILLEGAL_STATE"));
     }
@@ -228,7 +230,7 @@ class PaymentApiControllerTest {
 
         mockMvc.perform(post("/api/v1/payments/1/cancel")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("\"사용자 요청 취소\""))
+                        .content("{\"cancelReason\":\"사용자 요청 취소\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
@@ -248,7 +250,52 @@ class PaymentApiControllerTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    @DisplayName("취소 사유가 비었거나(blank) 200자를 넘거나 바디 형식이 다르면 400, 서비스는 호출하지 않는다")
+    void cancelPaymentRejectsInvalidReason() throws Exception {
+        for (String body : List.of(
+                "{\"cancelReason\":\"   \"}",
+                "{\"cancelReason\":\"\u3000\u2003\"}", // 유니코드 공백만 — 검증 전에 strip 되어 blank 로 거부
+                "{}",
+                "{\"cancelReason\":\"" + "가".repeat(201) + "\"}",
+                "\"사용자 요청 취소\"")) {
+            mockMvc.perform(post("/api/v1/payments/1/cancel")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(paymentService);
+    }
 
+    @Test
+    @DisplayName("결제 실패 리다이렉트: 필드 길이 상한을 넘으면 400")
+    void failRedirectRejectsOversizedFields() throws Exception {
+        for (String body : List.of(
+                "{\"orderId\":\"" + "o".repeat(101) + "\"}",
+                "{\"code\":\"" + "c".repeat(101) + "\"}",
+                "{\"message\":\"" + "m".repeat(501) + "\"}")) {
+            mockMvc.perform(post("/api/v1/payments/fail-redirect")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    @DisplayName("결제 실패 리다이렉트: 알 수 없는 필드는 무시하고, 로그용 값은 개행·제어문자를 지운다")
+    void failRedirectIgnoresUnknownFieldsAndSanitizesForLog() throws Exception {
+        mockMvc.perform(post("/api/v1/payments/fail-redirect")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\":\"order-1\",\"message\":\"line1\\nevent=FAKE\",\"extra\":\"x\"}"))
+                .andExpect(status().isOk());
+
+        assertEquals("line1 event=FAKE", PaymentFailRedirectRequest.sanitize("line1\nevent=FAKE", "N/A"));
+        assertEquals("a b", PaymentFailRedirectRequest.sanitize("a\r\tb", "N/A"));
+        assertEquals("N/A", PaymentFailRedirectRequest.sanitize(" \n ", "N/A"));
+        assertEquals("N/A", PaymentFailRedirectRequest.sanitize(null, "N/A"));
+        // C1 제어(NEL)·줄/문단 구분자·방향 제어 문자도 공백으로 바뀐다.
+        assertEquals("a b c d", PaymentFailRedirectRequest.sanitize("a\u0085b\u2028c\u202Ed", "N/A"));
+    }
     private PaymentFixture createReadyPayment() {
         LocalDateTime now = LocalDateTime.now();
         java.time.Instant occurredAt = java.time.Instant.now();

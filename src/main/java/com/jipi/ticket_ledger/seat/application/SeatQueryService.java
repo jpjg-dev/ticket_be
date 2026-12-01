@@ -35,6 +35,9 @@ import java.util.stream.Collectors;
 @Slf4j
 public class SeatQueryService {
 
+    // 회차 매진 여부 일괄 조회 상한(API 계약). 넘으면 400. 클라이언트는 이 개수 단위로 나눠 호출한다.
+    public static final int MAX_AVAILABILITY_SCHEDULE_IDS = 100;
+
     private final SeatRepository seatRepository;
     private final SeatLayoutCache seatLayoutCache;
     private final SeatLayoutDatabaseReader seatLayoutDatabaseReader;
@@ -81,8 +84,9 @@ public class SeatQueryService {
         if (distinctScheduleIds.isEmpty()) {
             return List.of();
         }
-        if (distinctScheduleIds.size() > 100) {
-            throw new IllegalArgumentException("회차 매진 여부는 한 번에 최대 100개까지 조회할 수 있습니다.");
+        if (distinctScheduleIds.size() > MAX_AVAILABILITY_SCHEDULE_IDS) {
+            // PUBLIC API 라 상한이 없으면 큰 IN 쿼리를 유도할 수 있다. 초과는 400(IllegalArgumentException).
+            throw new IllegalArgumentException("회차 매진 여부는 한 번에 최대 " + MAX_AVAILABILITY_SCHEDULE_IDS + "개까지 조회할 수 있습니다.");
         }
 
         Map<Long, EnumMap<SeatStatus, Long>> countsByScheduleId = seatRepository

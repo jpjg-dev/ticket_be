@@ -14,6 +14,7 @@ import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -64,6 +65,15 @@ public class GlobalExceptionHandler {
         log.warn("event={} code=BAD_REQUEST status=400 message={}", LogEvents.API_ERROR, message);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(new ErrorResponse("BAD_REQUEST", message));
+    }
+
+    // 바디가 JSON 이 아니거나 요청 DTO 모양과 맞지 않으면(예: 객체 자리에 문자열) 클라이언트 잘못이므로 400.
+    // 파서 메시지에는 내부 타입명이 섞이므로 클라이언트에는 고정 문구만 준다.
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleNotReadable(HttpMessageNotReadableException e) {
+        log.warn("event={} code=BAD_REQUEST status=400 message={}", LogEvents.API_ERROR, "UNREADABLE_REQUEST_BODY");
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new ErrorResponse("BAD_REQUEST", "요청 본문 형식이 올바르지 않습니다."));
     }
 
     @ExceptionHandler(DataAccessException.class)

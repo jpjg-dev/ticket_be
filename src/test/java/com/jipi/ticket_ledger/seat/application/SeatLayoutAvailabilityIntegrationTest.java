@@ -150,6 +150,19 @@ class SeatLayoutAvailabilityIntegrationTest extends RedisTestContainerSupport {
     }
 
     @Test
+    @DisplayName("회차 매진 여부 일괄 조회는 scheduleIds 100개까지 허용하고, 101개부터 400")
+    void availabilityScheduleIdsAreCapped() throws Exception {
+        String hundred = java.util.stream.LongStream.rangeClosed(1, 100)
+                .mapToObj(Long::toString).collect(java.util.stream.Collectors.joining(","));
+        mockMvc.perform(get("/api/v1/event/schedules/availability").param("scheduleIds", hundred))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/event/schedules/availability").param("scheduleIds", hundred + ",101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+    }
+
+    @Test
     @DisplayName("없는 회차는 레이아웃·잔여석 모두 404")
     void unknownScheduleIsNotFound() throws Exception {
         mockMvc.perform(get("/api/v1/event/schedules/{scheduleId}/seat-layout", Long.MAX_VALUE))
