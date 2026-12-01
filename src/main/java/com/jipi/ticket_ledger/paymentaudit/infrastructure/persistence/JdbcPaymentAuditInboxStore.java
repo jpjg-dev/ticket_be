@@ -28,10 +28,10 @@ public class JdbcPaymentAuditInboxStore implements PaymentAuditInboxStore, Payme
 
     private static final String INSERT_INBOX_SQL = """
             INSERT INTO payment_event_inbox (
-                event_id, event_type, event_version, payment_id, payload_hash,
+                consumer_name, event_id, event_type, event_version, payment_id, payload_hash,
                 topic, record_partition, record_offset, received_at, processed_at
             ) VALUES (
-                :eventId, :eventType, :eventVersion, :paymentId, :payloadHash,
+                :consumerName, :eventId, :eventType, :eventVersion, :paymentId, :payloadHash,
                 :topic, :partition, :offset, :receivedAt, :processedAt
             )
             ON CONFLICT DO NOTHING
@@ -41,13 +41,15 @@ public class JdbcPaymentAuditInboxStore implements PaymentAuditInboxStore, Payme
     private static final String FIND_INBOX_BY_EVENT_SQL = """
             SELECT event_id, payload_hash
               FROM payment_event_inbox
-             WHERE event_id = :eventId
+             WHERE consumer_name = :consumerName
+               AND event_id = :eventId
             """;
 
     private static final String FIND_INBOX_BY_RECORD_SQL = """
             SELECT event_id, payload_hash
               FROM payment_event_inbox
-             WHERE topic = :topic
+             WHERE consumer_name = :consumerName
+               AND topic = :topic
                AND record_partition = :partition
                AND record_offset = :offset
             """;
@@ -93,12 +95,14 @@ public class JdbcPaymentAuditInboxStore implements PaymentAuditInboxStore, Payme
 
     @Override
     public boolean insertInboxIfAbsent(
+            String consumerName,
             PaymentAuditEvent event,
             String payloadHash,
             PaymentAuditRecordMetadata metadata,
             Instant processedAt
     ) {
         MapSqlParameterSource parameters = eventParameters(event, payloadHash)
+                .addValue("consumerName", consumerName)
                 .addValue("topic", metadata.topic())
                 .addValue("partition", metadata.partition())
                 .addValue("offset", metadata.offset())
@@ -108,13 +112,16 @@ public class JdbcPaymentAuditInboxStore implements PaymentAuditInboxStore, Payme
     }
 
     @Override
-    public Optional<StoredEventFingerprint> findInboxByEventId(UUID eventId) {
-        return findOne(FIND_INBOX_BY_EVENT_SQL, new MapSqlParameterSource("eventId", eventId));
+    public Optional<StoredEventFingerprint> findInboxByEventId(String consumerName, UUID eventId) {
+        return findOne(FIND_INBOX_BY_EVENT_SQL, new MapSqlParameterSource()
+                .addValue("consumerName", consumerName)
+                .addValue("eventId", eventId));
     }
 
     @Override
-    public Optional<StoredEventFingerprint> findInboxByRecord(String topic, int partition, long offset) {
+    public Optional<StoredEventFingerprint> findInboxByRecord(String consumerName, String topic, int partition, long offset) {
         MapSqlParameterSource parameters = new MapSqlParameterSource()
+                .addValue("consumerName", consumerName)
                 .addValue("topic", topic)
                 .addValue("partition", partition)
                 .addValue("offset", offset);

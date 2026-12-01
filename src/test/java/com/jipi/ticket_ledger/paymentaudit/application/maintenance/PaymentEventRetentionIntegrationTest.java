@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.paymentaudit.application.maintenance;
 
+import com.jipi.ticket_ledger.paymentaudit.application.PaymentAuditInboxTransactionService;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentOutboxMaintenanceStore;
 import com.jipi.ticket_ledger.payment.domain.Payment;
@@ -124,10 +125,11 @@ class PaymentEventRetentionIntegrationTest extends PostgresTestContainerSupport 
     private void insertInbox(UUID eventId, long offset, Instant processedAt) {
         jdbcTemplate.update("""
                         INSERT INTO payment_event_inbox (
-                            event_id, event_type, event_version, payment_id, payload_hash,
+                            consumer_name, event_id, event_type, event_version, payment_id, payload_hash,
                             topic, record_partition, record_offset, received_at, processed_at
-                        ) VALUES (?, 'PaymentApproved', 1, 1, ?, 'ticketledger-payment-events', 0, ?, ?, ?)
+                        ) VALUES (?, ?, 'PaymentApproved', 1, 1, ?, 'ticketledger-payment-events', 0, ?, ?, ?)
                         """,
+                PaymentAuditInboxTransactionService.CONSUMER_NAME,
                 eventId,
                 "0".repeat(64),
                 offset,
