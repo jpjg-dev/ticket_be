@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -32,7 +33,7 @@ import static org.mockito.Mockito.verify;
 class PaymentRecoverySchedulerPropertiesTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
-            .withUserConfiguration(PaymentRecoverySchedulerConfiguration.class);
+            .withUserConfiguration(PropertiesTestConfiguration.class);
 
     @Test
     void bindsValidMillisecondValuesIncludingZeroGracePeriod() {
@@ -43,9 +44,9 @@ class PaymentRecoverySchedulerPropertiesTest {
         ).run(context -> {
             assertThat(context).hasNotFailed();
             PaymentRecoverySchedulerProperties properties = context.getBean(PaymentRecoverySchedulerProperties.class);
-            assertThat(properties.getGraceMs()).isZero();
-            assertThat(properties.getBatchSize()).isEqualTo(20);
-            assertThat(properties.getFixedDelayMs()).isEqualTo(60_000L);
+            assertThat(properties.graceMs()).isZero();
+            assertThat(properties.batchSize()).isEqualTo(20);
+            assertThat(properties.fixedDelayMs()).isEqualTo(60_000L);
         });
     }
 
@@ -96,17 +97,17 @@ class PaymentRecoverySchedulerPropertiesTest {
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     PaymentRecoverySchedulerProperties properties = context.getBean(PaymentRecoverySchedulerProperties.class);
-                    assertThat(properties.getGraceMs()).isEqualTo(90_000L);
-                    assertThat(properties.getFixedDelayMs()).isEqualTo(30_000L);
-                    assertThat(properties.getBatchSize()).isEqualTo(10);
+                    assertThat(properties.graceMs()).isEqualTo(90_000L);
+                    assertThat(properties.fixedDelayMs()).isEqualTo(30_000L);
+                    assertThat(properties.batchSize()).isEqualTo(10);
                 });
     }
 
     @Test
-    void registersFixedDelayFromTheNamedPropertiesBean() {
+    void registersFixedDelayFromTheRecoverySchedulerProperty() {
         ApplicationContextRunner schedulerContextRunner = new ApplicationContextRunner()
                 .withUserConfiguration(
-                        PaymentRecoverySchedulerConfiguration.class,
+                        PropertiesTestConfiguration.class,
                         SchedulerTestConfiguration.class
                 )
                 .withPropertyValues(
@@ -142,6 +143,12 @@ class PaymentRecoverySchedulerPropertiesTest {
             return "";
         }
         return "payment.recovery-scheduler." + property + "=" + value;
+    }
+
+    // 운영에서는 PaymentRecoveryService 가 등록한다. 서비스 전체를 띄우지 않으려고 테스트에서 같은 방식으로 등록한다.
+    @Configuration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(PaymentRecoverySchedulerProperties.class)
+    static class PropertiesTestConfiguration {
     }
 
     @Configuration(proxyBeanMethods = false)

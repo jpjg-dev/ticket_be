@@ -24,9 +24,9 @@ public class PaymentRecoveryScheduler {
 
     // Spring 기본 TaskScheduler 는 1스레드라 @Scheduled 를 쪼개도 직렬이므로, 한 주기에서 confirm → cancel 배치를
     // 순차 실행하고 backlog gauge 를 갱신한다. 설정 노브(payment.recovery-scheduler.*)는 두 배치가 공유한다.
-    @Scheduled(fixedDelayString = "#{@paymentRecoverySchedulerProperties.fixedDelayMs}")
+    @Scheduled(fixedDelayString = "${payment.recovery-scheduler.fixed-delay-ms}")
     public void recoverGrayZonePayments() {
-        Duration grace = Duration.ofMillis(properties.getGraceMs());
+        Duration grace = Duration.ofMillis(properties.graceMs());
         // 배치·게이지를 서로 독립 실행한다. per-item 격리는 배치 내부에 있지만, 후보 조회 같은 루프 밖 실패가
         // 다른 배치와 게이지 갱신까지 건너뛰지 않게 각각 격리한다(다음 주기 자동 재시도).
         int confirmingRecovered = 0;
@@ -35,10 +35,10 @@ public class PaymentRecoveryScheduler {
             log.debug("Skipping gray-zone recovery batches while PG lookup circuit is open.");
         } else {
             confirmingRecovered = runBatch("confirming",
-                    () -> paymentRecoveryService.reconcileStaleConfirmingPayments(grace, properties.getBatchSize()));
+                    () -> paymentRecoveryService.reconcileStaleConfirmingPayments(grace, properties.batchSize()));
             if (!paymentGatewayCircuitState.isLookupCircuitOpen()) {
                 cancelingRecovered = runBatch("canceling",
-                        () -> paymentRecoveryService.reconcileStaleCancelingPayments(grace, properties.getBatchSize()));
+                        () -> paymentRecoveryService.reconcileStaleCancelingPayments(grace, properties.batchSize()));
             }
         }
         updateBacklogGauges();

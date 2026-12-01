@@ -25,10 +25,7 @@ class PaymentRecoverySchedulerTest {
 
     @BeforeEach
     void setUpSchedulerProperties() {
-        PaymentRecoverySchedulerProperties properties = new PaymentRecoverySchedulerProperties();
-        properties.setGraceMs(60_000L);
-        properties.setBatchSize(20);
-        properties.setFixedDelayMs(60_000L);
+        PaymentRecoverySchedulerProperties properties = new PaymentRecoverySchedulerProperties(60_000L, 20, 60_000L);
         scheduler = new PaymentRecoveryScheduler(paymentRecoveryService, circuitState, properties,
                 new JdbcBorrowerRoleContext(false));
     }
