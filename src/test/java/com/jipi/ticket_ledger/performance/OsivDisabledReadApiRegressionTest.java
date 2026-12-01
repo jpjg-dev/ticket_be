@@ -127,7 +127,7 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
                 .andExpect(jsonPath("$.id").value(fixture.userId()))
                 .andExpect(jsonPath("$.email").value(fixture.email()));
 
-        performWithSqlLimit(get("/api/v1/users/{userId}", fixture.userId()), 4)
+        performWithSqlLimit(get("/api/v1/users/{userId}", fixture.userId()), 3)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reservations[0].reservationGroupId")
                         .value(fixture.confirmedGroupId()))
@@ -186,7 +186,7 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
         statistics.clear();
         ResultActions result = mockMvc.perform(request.cookie(accessTokenCookie));
         long actualStatements = statistics.getPrepareStatementCount();
-        System.out.println("OSIV_SQL_COUNT request=" + request + " statements=" + actualStatements);
+        System.out.println("OSIV_SQL_COUNT uri=" + result.andReturn().getRequest().getRequestURI() + " statements=" + actualStatements);
         assertTrue(actualStatements <= maximumStatements,
                 () -> "Expected at most " + maximumStatements + " SQL statements but executed " + actualStatements);
         return result;
