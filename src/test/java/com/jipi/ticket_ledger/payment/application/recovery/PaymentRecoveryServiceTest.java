@@ -13,6 +13,7 @@ import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
 import com.jipi.ticket_ledger.user.domain.User;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayException;
 
@@ -165,6 +166,30 @@ class PaymentRecoveryServiceTest {
         assertEquals(RecoveryOutcome.FAILED_RELEASED, outcome);
         verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
         verify(transactionService).applyDecision(eq(PAYMENT_ID), eq(RecoveryDecision.fail()), eq(canceledLookup));
+    }
+
+    @Test
+    @DisplayName("배치 대상: CONFIRMING 은 now - grace 이전 진입분만, 배치 크기만큼 첫 페이지로 조회한다")
+    void staleConfirmingQueryUsesNowMinusGraceAndBatchSize() {
+        when(paymentRepository.findStaleConfirmingIds(NOW.minus(Duration.ofMinutes(10)), PageRequest.of(0, 20)))
+                .thenReturn(List.of(1L, 2L));
+
+        List<Long> ids = service.findStaleConfirmingPaymentIds(Duration.ofMinutes(10), 20);
+
+        assertEquals(List.of(1L, 2L), ids);
+        verify(paymentRepository).findStaleConfirmingIds(NOW.minus(Duration.ofMinutes(10)), PageRequest.of(0, 20));
+    }
+
+    @Test
+    @DisplayName("배치 대상: CANCELING 은 now - grace 이전 진입분만, 배치 크기만큼 첫 페이지로 조회한다")
+    void staleCancelingQueryUsesNowMinusGraceAndBatchSize() {
+        when(paymentRepository.findStaleCancelingIds(NOW.minus(Duration.ofMinutes(10)), PageRequest.of(0, 20)))
+                .thenReturn(List.of(3L));
+
+        List<Long> ids = service.findStaleCancelingPaymentIds(Duration.ofMinutes(10), 20);
+
+        assertEquals(List.of(3L), ids);
+        verify(paymentRepository).findStaleCancelingIds(NOW.minus(Duration.ofMinutes(10)), PageRequest.of(0, 20));
     }
 
     @Test
