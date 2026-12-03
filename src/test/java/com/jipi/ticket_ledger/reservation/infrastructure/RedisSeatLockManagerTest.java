@@ -18,10 +18,12 @@ import org.redisson.client.RedisConnectionException;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -158,5 +160,48 @@ class RedisSeatLockManagerTest {
         );
 
         assertFalse(result.isFallbackSafe());
+    }
+
+    @Test
+    void releasesPartiallyAcquiredLocksAndKeepsInterruptFlagWhenInterruptedWhileWaiting() throws InterruptedException {
+        when(redissonClient.getLock("ticketledger:lock:seat:10")).thenReturn(seat10Lock);
+        when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
+        when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
+        when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenThrow(new InterruptedException("shutdown"));
+        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
+        AtomicBoolean interruptedDuringUnlock = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            interruptedDuringUnlock.set(Thread.currentThread().isInterrupted());
+            return null;
+        }).when(seat10Lock).unlock();
+
+        try {
+            assertThrows(SeatLockBusyException.class, () -> seatLockManager.acquire(List.of(20L, 10L)));
+
+            // 이미 잡은 10번 락을 풀어야 한다(안 풀면 watchdog 이 갱신해 누수).
+            verify(seat10Lock).unlock();
+            verify(seat20Lock, never()).unlock();
+            // 해제는 플래그를 되살리기 전에 해야 Redisson unlock 대기가 인터럽트로 끊기지 않는다.
+            assertFalse(interruptedDuringUnlock.get());
+            // 호출자에게 인터럽트를 숨기지 않는다.
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void keepsInterruptFlagWhenInterruptedBeforeAnyLockWasAcquired() throws InterruptedException {
+        when(redissonClient.getLock("ticketledger:lock:seat:10")).thenReturn(seat10Lock);
+        when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenThrow(new InterruptedException("shutdown"));
+
+        try {
+            assertThrows(SeatLockBusyException.class, () -> seatLockManager.acquire(List.of(10L)));
+
+            verify(seat10Lock, never()).unlock();
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
     }
 }
