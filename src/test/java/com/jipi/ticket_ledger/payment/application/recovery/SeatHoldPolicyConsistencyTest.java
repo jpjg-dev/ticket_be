@@ -7,6 +7,8 @@ import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmService;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmTransactionService;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmValidator;
 import com.jipi.ticket_ledger.payment.application.observability.PaymentRecoveryMetrics;
+import com.jipi.ticket_ledger.payment.application.event.PaymentEvent;
+import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentEventOutbox;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGateway;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayCircuitState;
@@ -27,6 +29,9 @@ import com.jipi.ticket_ledger.user.domain.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
@@ -169,7 +174,12 @@ class SeatHoldPolicyConsistencyTest {
                 .thenReturn(done(payment.totalAmountWithVat()));
         assertThrows(IllegalStateException.class,
                 () -> confirmService.confirm(PAYMENT_KEY, ORDER_ID, payment.totalAmountWithVat()));
+        // applyApproved 의 보류 확인이 빠지면 approve·group.confirm 이 먼저 실행돼 아래 상태가 바뀐다.
         assertEquals(PaymentStatus.CONFIRMING, payment.getStatus());
+        assertEquals(ReservationGroupStatus.PENDING, group.getStatus());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        assertEquals(SeatStatus.AVAILABLE, seat.getStatus());
+        verify(paymentEventOutbox, never()).append(any());
     }
 
     @Test
@@ -223,5 +233,102 @@ class SeatHoldPolicyConsistencyTest {
         assertEquals(com.jipi.ticket_ledger.payment.domain.PaymentReviewReason.PG_AMOUNT_MISMATCH, payment.getReviewReason());
         assertEquals(SeatStatus.HELD, seat.getStatus());
         verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("보정 APPROVE 의 부수효과: 보류 시간이 지난 CONFIRMING 을 승인 확정하고 RECOVERY 이벤트를 1회 남기며 PG 취소는 없다")
+    void recoveryApproveAfterHoldExpiryHasFullSideEffects() {
+        confirmingAfterHoldExpiry();
+        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(payment.totalAmountWithVat()));
+
+        RecoveryOutcome outcome = recoveryService.recover(PAYMENT_ID);
+
+        assertEquals(RecoveryOutcome.APPROVED, outcome);
+        assertEquals(PaymentStatus.APPROVED, payment.getStatus());
+        assertEquals(PAYMENT_KEY, payment.getPaymentKey());
+        assertEquals(ReservationGroupStatus.CONFIRMED, group.getStatus());
+        assertEquals(ReservationStatus.CONFIRMED, reservation.getStatus());
+        assertEquals(SeatStatus.BOOKED, seat.getStatus());
+        ArgumentCaptor<PaymentEvent> event = ArgumentCaptor.forClass(PaymentEvent.class);
+        verify(paymentEventOutbox, times(1)).append(event.capture());
+        assertEquals(PaymentEventSource.RECOVERY, event.getValue().source());
+        verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("좌석 유실 방어 분기: 환불(멱등키 cancel:{id}) 후 결제 FAILED, 아직 보류 상태인 그룹·예약만 EXPIRED, 이미 풀린 좌석은 그대로")
+    void seatUnavailableRefundThenFailTransitionsOnlyHeldEntities() {
+        confirmingAfterHoldExpiry();
+        seat.release(); // 드리프트: CONFIRMING 인데 좌석이 AVAILABLE
+        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(payment.totalAmountWithVat()));
+
+        RecoveryOutcome outcome = recoveryService.recover(PAYMENT_ID);
+
+        assertEquals(RecoveryOutcome.REFUNDED_FAILED, outcome);
+        verify(paymentGateway, times(1)).cancel(PAYMENT_KEY, "SEAT_UNAVAILABLE", "KRW", "cancel:" + PAYMENT_ID);
+        assertEquals(PaymentStatus.FAILED, payment.getStatus());
+        assertEquals(ReservationGroupStatus.EXPIRED, group.getStatus());
+        assertEquals(ReservationStatus.EXPIRED, reservation.getStatus());
+        assertEquals(SeatStatus.AVAILABLE, seat.getStatus());
+        verify(paymentEventOutbox, never()).append(any());
+    }
+
+    @ParameterizedTest(name = "만료 시각 = now {0}ns")
+    @ValueSource(longs = {-1, 0})
+    @DisplayName("승인 요청 진입 경계: 보류 시간이 now 이전이거나 정확히 now 면 READY 에서 거절 — CONFIRMING 미진입, PG 미호출")
+    void entryRejectedAtOrAfterHoldExpiry(long expiresOffsetNanos) {
+        readyWithHoldUntil(NOW.plusNanos(expiresOffsetNanos));
+
+        assertThrows(IllegalStateException.class,
+                () -> confirmService.confirm(PAYMENT_KEY, ORDER_ID, payment.totalAmountWithVat()));
+
+        assertEquals(PaymentStatus.READY, payment.getStatus());
+        assertEquals(SeatStatus.HELD, seat.getStatus());
+        verify(paymentGateway, never()).confirm(anyString(), anyString(), any(), anyString());
+    }
+
+    @Test
+    @DisplayName("승인 요청 진입 경계: 보류 시간이 now 보다 1ns 뒤면 진입해 PG 승인 후 확정된다")
+    void entryAcceptedJustBeforeHoldExpiry() {
+        readyWithHoldUntil(NOW.plusNanos(1));
+        int amount = payment.totalAmountWithVat();
+        when(paymentGateway.confirm(PAYMENT_KEY, ORDER_ID, amount, "confirm:" + ORDER_ID)).thenReturn(done(amount));
+
+        Payment approved = confirmService.confirm(PAYMENT_KEY, ORDER_ID, amount);
+
+        assertEquals(PaymentStatus.APPROVED, approved.getStatus());
+        assertEquals(SeatStatus.BOOKED, seat.getStatus());
+        verify(paymentGateway, times(1)).confirm(PAYMENT_KEY, ORDER_ID, amount, "confirm:" + ORDER_ID);
+    }
+
+    @Test
+    @DisplayName("금액 불일치 격리는 이벤트를 남기지 않고 예약·그룹을 건드리지 않는다")
+    void amountMismatchLeavesReservationUntouched() {
+        confirmingAfterHoldExpiry();
+        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(payment.totalAmountWithVat() + 1));
+
+        recoveryService.recover(PAYMENT_ID);
+
+        assertEquals(ReservationGroupStatus.PENDING, group.getStatus());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        verify(paymentEventOutbox, never()).append(any());
+    }
+
+    /** 아직 승인 요청 전(READY)이고 보류 시간이 expiresAt 까지인 결제. */
+    private void readyWithHoldUntil(Instant expiresAt) {
+        User user = new User("user@test.com", "password", "테스터", NOW);
+        Event event = new Event("공연", "설명", "장소", NOW, NOW);
+        Schedule schedule = new Schedule(event,
+                LocalDateTime.of(2026, 12, 10, 19, 0), LocalDateTime.of(2026, 12, 10, 21, 0), NOW);
+        seat = new Seat(schedule, "A-1", "VIP", 10000, NOW);
+        seat.hold();
+        group = new ReservationGroup(user, NOW.minusSeconds(300), expiresAt);
+        ReflectionTestUtils.setField(group, "id", GROUP_ID);
+        reservation = new Reservation(seat, group, NOW.minusSeconds(300));
+        payment = new Payment(group, 10000, NOW.minusSeconds(200), ORDER_ID);
+        ReflectionTestUtils.setField(payment, "id", PAYMENT_ID);
+        when(paymentRepository.findByOrderId(ORDER_ID)).thenAnswer(invocation -> Optional.of(payment));
+        when(paymentRepository.findByOrderIdForUpdate(ORDER_ID)).thenAnswer(invocation -> Optional.of(payment));
+        when(reservationRepository.findByReservationGroupIdWithSeat(GROUP_ID)).thenAnswer(invocation -> List.of(reservation));
     }
 }

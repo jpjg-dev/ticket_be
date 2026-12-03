@@ -200,13 +200,34 @@ class RecoveryPolicyTest {
     }
 
     @Test
-    @DisplayName("#88 isSeatHoldIntact: 보류 시간(expiresAt)은 보지 않는다 — 만료 경계·만료 후에도 상태가 유효하면 true")
+    @DisplayName("#88 isSeatHoldIntact: 보류 시간(expiresAt)은 보지 않는다 — now 1ns 전·정확히 now·1ns 후·한참 전 모두 상태가 유효하면 true")
     void holdIgnoresExpiryTime() {
-        ReservationGroup atBoundary = group(NOW);
-        ReservationGroup expired = group(NOW.minusSeconds(600));
+        for (Instant expiresAt : List.of(NOW.minusNanos(1), NOW, NOW.plusNanos(1), NOW.minusSeconds(600))) {
+            ReservationGroup group = group(expiresAt);
+            assertTrue(group.isSeatHoldIntact(List.of(pendingHeldReservation(group, NOW))), expiresAt.toString());
+        }
+    }
 
-        assertTrue(atBoundary.isSeatHoldIntact(List.of(pendingHeldReservation(atBoundary, NOW))));
-        assertTrue(expired.isSeatHoldIntact(List.of(pendingHeldReservation(expired, NOW))));
+    @Test
+    @DisplayName("isSeatHoldIntact: 예약 여럿 중 하나만 PENDING 이 아니어도 false(전부 조건)")
+    void heldFalseWhenAnyReservationNotPending() {
+        ReservationGroup group = group(NOW.plusSeconds(300));
+        Reservation first = pendingHeldReservation(group, NOW.plusSeconds(300));
+        Reservation second = pendingHeldReservation(group, NOW.plusSeconds(300));
+        second.confirm();
+
+        assertFalse(group.isSeatHoldIntact(List.of(first, second)));
+    }
+
+    @Test
+    @DisplayName("isSeatHoldIntact: 좌석 여럿 중 하나만 HELD 가 아니어도 false(전부 조건)")
+    void heldFalseWhenAnySeatNotHeld() {
+        ReservationGroup group = group(NOW.plusSeconds(300));
+        Reservation first = pendingHeldReservation(group, NOW.plusSeconds(300));
+        Reservation second = pendingHeldReservation(group, NOW.plusSeconds(300));
+        second.getSeat().release();
+
+        assertFalse(group.isSeatHoldIntact(List.of(first, second)));
     }
 
     private ReservationGroup group(Instant expiresAt) {
