@@ -60,8 +60,22 @@ public class RedisSeatLockManager implements SeatLockManager {
         try {
             for (Long seatId : sortedSeatIds) {
                 RLock lock = redissonClient.getLock(KEY_PREFIX + seatId);
-                if (!tryAcquire(lock)) {
-                    if (!releaseInReverse(acquiredLocks)) {
+                boolean interrupted = false;
+                boolean acquired;
+                try {
+                    acquired = tryAcquire(lock);
+                } catch (InterruptedException exception) {
+                    // 대기 중 인터럽트도 경합 실패처럼 이미 잡은 락을 풀고 Busy 로 끝낸다(안 풀면 watchdog 이 갱신해 누수).
+                    acquired = false;
+                    interrupted = true;
+                }
+                if (!acquired) {
+                    boolean released = releaseInReverse(acquiredLocks);
+                    if (interrupted) {
+                        // 해제가 끝난 뒤에 플래그를 되살린다. 먼저 세우면 Redisson unlock 대기가 인터럽트로 끊길 수 있다.
+                        Thread.currentThread().interrupt();
+                    }
+                    if (!released) {
                         throw new SeatLockInfrastructureException(
                                 new IllegalStateException("Failed to release partially acquired seat locks."),
                                 false
@@ -78,19 +92,20 @@ public class RedisSeatLockManager implements SeatLockManager {
             throw exception;
         } catch (RuntimeException exception) {
             boolean fallbackSafe = acquiredLocks.isEmpty();
+            // Redisson 동기 호출은 대기 중 인터럽트를 RedisException 으로 바꾸고 플래그를 다시 세운다(CommandAsyncService.get).
+            // 플래그가 선 채로는 unlock 도 즉시 실패해 락이 새므로, 잠시 내리고 해제한 뒤 되살린다.
+            boolean interrupted = Thread.interrupted();
             releaseInReverse(acquiredLocks);
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
             throw new SeatLockInfrastructureException(exception, fallbackSafe);
         }
     }
 
-    private boolean tryAcquire(RLock lock) {
-        try {
-            // Omitting leaseTime enables Redisson's watchdog renewal while this owner is alive.
-            return lock.tryLock(properties.waitTime().toMillis(), TimeUnit.MILLISECONDS);
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new SeatLockBusyException();
-        }
+    private boolean tryAcquire(RLock lock) throws InterruptedException {
+        // Omitting leaseTime enables Redisson's watchdog renewal while this owner is alive.
+        return lock.tryLock(properties.waitTime().toMillis(), TimeUnit.MILLISECONDS);
     }
 
     private boolean releaseInReverse(List<RLock> acquiredLocks) {

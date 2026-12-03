@@ -12,7 +12,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -20,6 +22,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withBadRequest;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
@@ -160,6 +165,55 @@ class TossPaymentClientTest {
         CircuitBreaker lookup = registry.circuitBreaker(PaymentGatewayCircuitBreakers.LOOKUP);
         assertEquals(CircuitBreaker.State.CLOSED, lookup.getState());
         assertEquals(0, lookup.getMetrics().getNumberOfFailedCalls());
+        serverHolder[0].verify();
+    }
+
+    // "super-secret-toss-key:" 의 Base64. 운영 코드의 인코딩 로직을 복제하지 않도록 고정값으로 둔다.
+    private static final String EXPECTED_BASIC_AUTH = "Basic c3VwZXItc2VjcmV0LXRvc3Mta2V5Og==";
+
+    @Test
+    @DisplayName("confirm 은 POST + Basic 인증 + Idempotency-Key + 승인 바디(paymentKey/orderId/amount)로 보낸다")
+    void confirmSendsMethodHeadersAndBody() {
+        MockRestServiceServer[] serverHolder = new MockRestServiceServer[1];
+        TossPaymentClient client = clientBoundTo(serverHolder);
+        serverHolder[0].expect(requestTo("/v1/payments/confirm"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Authorization", EXPECTED_BASIC_AUTH))
+                .andExpect(header("Idempotency-Key", "confirm:order-1"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().json(
+                        "{\"paymentKey\":\"test_pk_1\",\"orderId\":\"order-1\",\"amount\":11000}",
+                        JsonCompareMode.STRICT))
+                .andRespond(withSuccess(
+                        "{\"paymentKey\":\"test_pk_1\",\"orderId\":\"order-1\",\"status\":\"DONE\",\"method\":\"CARD\",\"totalAmount\":11000,\"currency\":\"KRW\"}",
+                        MediaType.APPLICATION_JSON));
+
+        TossConfirmResponse response = client.confirm("test_pk_1", "order-1", 11000, "confirm:order-1");
+
+        assertEquals("DONE", response.status());
+        serverHolder[0].verify();
+    }
+
+    @Test
+    @DisplayName("cancel 은 POST + Basic 인증 + 결정적 Idempotency-Key(cancel:{paymentId}) + 취소 바디(cancelReason/currency)로 보낸다")
+    void cancelSendsMethodHeadersAndBody() {
+        MockRestServiceServer[] serverHolder = new MockRestServiceServer[1];
+        TossPaymentClient client = clientBoundTo(serverHolder);
+        serverHolder[0].expect(requestTo("/v1/payments/test_pk_1/cancel"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("Authorization", EXPECTED_BASIC_AUTH))
+                .andExpect(header("Idempotency-Key", "cancel:1"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().json(
+                        "{\"cancelReason\":\"고객 요청\",\"currency\":\"KRW\"}",
+                        JsonCompareMode.STRICT))
+                .andRespond(withSuccess(
+                        "{\"paymentKey\":\"test_pk_1\",\"status\":\"CANCELED\",\"totalAmount\":11000,\"currency\":\"KRW\"}",
+                        MediaType.APPLICATION_JSON));
+
+        TossCancelResponse response = client.cancel("test_pk_1", "고객 요청", "KRW", "cancel:1");
+
+        assertEquals("CANCELED", response.status());
         serverHolder[0].verify();
     }
 }
