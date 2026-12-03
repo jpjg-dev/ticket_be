@@ -33,6 +33,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -49,6 +52,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -58,6 +62,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -191,6 +196,9 @@ class PaymentServiceTest {
         assertEquals("pay-key-1", confirmed.getPaymentKey());
         assertEquals("CARD", confirmed.getMethod());
         assertEquals("DONE", confirmed.getPgStatus());
+        // 정상 경로: permit 은 execute 가 결과(onSuccess/onError)로 소비한다. 별도 release 는 하지 않는다.
+        verify(confirmCallPermit, times(1)).execute(any());
+        verify(confirmCallPermit, never()).release();
         assertTrue(output.getOut().contains("event=" + LogEvents.PAYMENT_CONFIRM_START));
         assertTrue(output.getOut().contains("event=" + LogEvents.PAYMENT_CONFIRM_SUCCESS));
     }
@@ -226,6 +234,9 @@ class PaymentServiceTest {
         assertThrows(IllegalStateException.class,
                 () -> paymentConfirmService.confirm("pay-key-2", "order-confirm-2", 10000));
 
+        // 조기 종료: 회로 permit 을 반납해야 HALF_OPEN 시험 슬롯이 영구 점유되지 않는다.
+        verify(confirmCallPermit, times(1)).release();
+        verify(confirmCallPermit, never()).execute(any());
         assertEquals(PaymentStatus.READY, payment.getStatus());
         assertEquals(ReservationGroupStatus.PENDING, reservation.getReservationGroup().getStatus());
         assertEquals(ReservationStatus.PENDING, reservation.getStatus());
@@ -250,6 +261,8 @@ class PaymentServiceTest {
         Payment confirmed = paymentConfirmService.confirm("pay-key-3", "order-confirm-3", 11000);
 
         assertSame(payment, confirmed);
+        verify(confirmCallPermit, times(1)).release();
+        verify(confirmCallPermit, never()).execute(any());
         verify(paymentGateway, never()).confirm(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyString());
     }
 
@@ -267,6 +280,8 @@ class PaymentServiceTest {
                 () -> paymentConfirmService.confirm("pay-key-failed", "order-confirm-failed", 11000));
 
         assertEquals(PaymentStatus.FAILED, payment.getStatus());
+        verify(confirmCallPermit, times(1)).release();
+        verify(confirmCallPermit, never()).execute(any());
         verify(paymentGateway, never()).confirm(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyString());
     }
 
@@ -285,6 +300,7 @@ class PaymentServiceTest {
 
         assertEquals(PaymentStatus.READY, payment.getStatus());
         assertEquals(ReservationStatus.CANCELED, reservation.getStatus());
+        verify(confirmCallPermit, times(1)).release();
         verify(paymentGateway, never()).confirm(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyString());
     }
 
@@ -315,6 +331,52 @@ class PaymentServiceTest {
         assertEquals(ReservationStatus.CONFIRMED, reservation.getStatus());
         assertEquals(SeatStatus.BOOKED, reservation.getSeat().getStatus());
         assertEquals("pay-key-4", confirmed.getPaymentKey());
+        verify(paymentEventOutbox, times(1)).append(any());
+    }
+
+    static Stream<Arguments> unapprovedFallbackLookups() {
+        // 정상(DONE, order-fallback, 11000, KRW)에서 조건 하나만 어긋난 조회 결과.
+        return Stream.of(
+                Arguments.of("상태 IN_PROGRESS", "IN_PROGRESS", "order-fallback", 11000, "KRW"),
+                Arguments.of("상태 ABORTED", "ABORTED", "order-fallback", 11000, "KRW"),
+                Arguments.of("orderId 불일치", "DONE", "order-other", 11000, "KRW"),
+                Arguments.of("금액 -1", "DONE", "order-fallback", 10999, "KRW"),
+                Arguments.of("금액 +1", "DONE", "order-fallback", 11001, "KRW"),
+                Arguments.of("통화 불일치", "DONE", "order-fallback", 11000, "USD")
+        );
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unapprovedFallbackLookups")
+    @DisplayName("confirmPayment: confirm 실패 후 폴백 조회가 조건 하나라도 어긋나면 원래 예외를 다시 던지고 CONFIRMING/PENDING/HELD 를 유지한다")
+    void confirmFallbackLookupRejectsSingleConditionViolation(
+            String caseName, String lookupStatus, String lookupOrderId, Integer lookupAmount, String lookupCurrency
+    ) {
+        Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
+        Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-fallback", "KRW");
+        PaymentGatewayException confirmException = new PaymentGatewayException("timeout");
+
+        when(paymentRepository.findByOrderIdForUpdate("order-fallback")).thenReturn(Optional.of(payment));
+        stubReservationsForPayment(payment, reservation);
+        when(paymentGateway.confirm("pay-key-fallback", "order-fallback", 11000, "confirm:order-fallback"))
+                .thenThrow(confirmException);
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-fallback"))
+                .thenReturn(new com.jipi.ticket_ledger.payment.infrastructure.TossPaymentLookupResponse(
+                        "pay-key-fallback", lookupOrderId, lookupStatus, "CARD", lookupAmount, lookupCurrency));
+
+        PaymentGatewayException thrown = assertThrows(PaymentGatewayException.class,
+                () -> paymentConfirmService.confirm("pay-key-fallback", "order-fallback", 11000));
+
+        assertSame(confirmException, thrown);
+        assertEquals(PaymentStatus.CONFIRMING, payment.getStatus());
+        assertNull(payment.getPaymentKey());
+        assertEquals(ReservationGroupStatus.PENDING, reservation.getReservationGroup().getStatus());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        assertEquals(SeatStatus.HELD, reservation.getSeat().getStatus());
+        verify(paymentEventOutbox, never()).append(any());
+        // applyApproved 미호출: 결제 행 락 조회는 markConfirming 의 1회뿐이다.
+        verify(paymentRepository, times(1)).findByOrderIdForUpdate("order-fallback");
+        verify(paymentGateway, never()).getPaymentByOrderId(anyString());
     }
 
     @Test
