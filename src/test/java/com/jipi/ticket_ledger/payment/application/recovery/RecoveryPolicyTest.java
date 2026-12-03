@@ -209,6 +209,12 @@ class RecoveryPolicyTest {
     }
 
     @Test
+    @DisplayName("isSeatHoldIntact: 예약이 하나도 없으면 보류도 없다(false)")
+    void heldFalseWhenNoReservations() {
+        assertFalse(group(NOW.plusSeconds(300)).isSeatHoldIntact(List.of()));
+    }
+
+    @Test
     @DisplayName("isSeatHoldIntact: 예약 여럿 중 하나만 PENDING 이 아니어도 false(전부 조건)")
     void heldFalseWhenAnyReservationNotPending() {
         ReservationGroup group = group(NOW.plusSeconds(300));

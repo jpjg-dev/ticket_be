@@ -63,9 +63,13 @@ public class ReservationGroup {
      * PaymentConfirmValidator 가 거절한다. 진입 후에는 만료 스케줄러가 CONFIRMING/CONFIRM_REVIEW 그룹을 건드리지 않으므로
      * (PaymentStatus.blocksReservationExpiry) 좌석이 보호되고, PG 결과로 결론 낸다. 정상 승인(applyApproved)과
      * 보정(스냅샷·APPROVE 재검증)이 같은 이 함수를 써서 같은 입력에 같은 판단을 내린다.
+     * <p>
+     * 한 번 false 가 되면 다시 true 가 되지 않는다. 예약은 PENDING 으로 돌아가지 않고, 좌석이 다시 HELD 가 돼도 그것은
+     * 다른 예약의 보류다(V7 활성 좌석 유니크 인덱스: 한 좌석의 활성 예약은 하나). 예약이 없으면 보류도 없다(false).
      */
     public boolean isSeatHoldIntact(List<Reservation> reservations) {
         return this.status == ReservationGroupStatus.PENDING
+                && !reservations.isEmpty()
                 && reservations.stream().allMatch(reservation -> reservation.getStatus() == ReservationStatus.PENDING)
                 && reservations.stream().allMatch(reservation -> reservation.getSeat().getStatus() == SeatStatus.HELD);
     }

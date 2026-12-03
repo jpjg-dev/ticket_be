@@ -262,7 +262,7 @@ SELECT COUNT(*) FROM payment_outbox_requeue_audit a WHERE NOT EXISTS (SELECT 1 F
 - 다중 좌석 예매에서 부분 성공 예매 그룹 `0`을 확인했습니다.
 - 결제 승인 후 `Payment=APPROVED`, `ReservationGroup=CONFIRMED`, `Reservation=CONFIRMED`, `Seat=BOOKED` 상태 불일치 `0`을 확인했습니다.
 - PG 조회 결과가 `DONE`이고 좌석이 아직 `HELD`인 오래된 `CONFIRMING` 결제가 승인 상태로 수렴하는 것을 확인했습니다.
-- PG 조회 결과가 `DONE`이지만 좌석이 유효하지 않은 경우 환불 후 실패 상태로 정리되는 것을 확인했습니다.
+- PG 조회 결과가 `DONE`이지만 좌석이 실제로 `HELD`가 아닌 경우(정상 흐름에선 없는 방어 분기) 환불 후 실패 상태로 정리되는 것을 확인했습니다. 이때 우리 예약이 이미 끝났으면 다른 예약의 좌석 보류는 건드리지 않습니다.
 - 결제 취소 후 좌석이 다시 `AVAILABLE`로 복구되는 흐름을 확인했습니다.
 - 인기 공연 E2E 부하 테스트 후 중복 활성 좌석 배정 `0`, 부분 성공 그룹 `0`, 상태 불일치 `0`을 확인했습니다.
 
@@ -293,7 +293,7 @@ SELECT COUNT(*) FROM payment_outbox_requeue_audit a WHERE NOT EXISTS (SELECT 1 F
 - 다중 좌석 예매에서 부분 성공 예매 그룹 `0`을 확인했습니다.
 - 결제 승인 후 `Payment=APPROVED`, `ReservationGroup=CONFIRMED`, `Reservation=CONFIRMED`, `Seat=BOOKED` 상태 불일치 `0`을 확인했습니다.
 - PG 조회 결과가 `DONE`이고 좌석이 아직 `HELD`인 오래된 `CONFIRMING` 결제가 승인 상태로 수렴하는 것을 확인했습니다.
-- PG 조회 결과가 `DONE`이지만 좌석이 유효하지 않은 경우 환불 후 실패 상태로 정리되는 것을 확인했습니다.
+- PG 조회 결과가 `DONE`이지만 좌석이 실제로 `HELD`가 아닌 경우(정상 흐름에선 없는 방어 분기) 환불 후 실패 상태로 정리되는 것을 확인했습니다. 이때 우리 예약이 이미 끝났으면 다른 예약의 좌석 보류는 건드리지 않습니다.
 - 결제 취소 후 좌석이 다시 `AVAILABLE`로 복구되는 흐름을 확인했습니다.
 - 인기 공연 E2E 부하 테스트 후 중복 활성 좌석 배정 `0`, 부분 성공 그룹 `0`, 상태 불일치 `0`을 확인했습니다.
 

@@ -7,7 +7,13 @@ import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmService;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmTransactionService;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmValidator;
 import com.jipi.ticket_ledger.payment.application.observability.PaymentRecoveryMetrics;
+import com.jipi.ticket_ledger.payment.application.PaymentPreparationService;
+import com.jipi.ticket_ledger.payment.application.PaymentQueryService;
+import com.jipi.ticket_ledger.payment.application.PaymentService;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEvent;
+import com.jipi.ticket_ledger.payment.presentation.PaymentApiController;
+import com.jipi.ticket_ledger.payment.presentation.dto.ConfirmPaymentRequest;
+import com.jipi.ticket_ledger.payment.presentation.dto.ConfirmPaymentResponse;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentEventOutbox;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGateway;
@@ -67,6 +73,7 @@ class SeatHoldPolicyConsistencyTest {
     private static final Long GROUP_ID = 20L;
     private static final String ORDER_ID = "order-88";
     private static final String PAYMENT_KEY = "pay-key-88";
+    private static final Long USER_ID = 30L;
 
     private final PaymentRepository paymentRepository = mock(PaymentRepository.class);
     private final ReservationRepository reservationRepository = mock(ReservationRepository.class);
@@ -317,6 +324,7 @@ class SeatHoldPolicyConsistencyTest {
     /** 아직 승인 요청 전(READY)이고 보류 시간이 expiresAt 까지인 결제. */
     private void readyWithHoldUntil(Instant expiresAt) {
         User user = new User("user@test.com", "password", "테스터", NOW);
+        ReflectionTestUtils.setField(user, "id", USER_ID);
         Event event = new Event("공연", "설명", "장소", NOW, NOW);
         Schedule schedule = new Schedule(event,
                 LocalDateTime.of(2026, 12, 10, 19, 0), LocalDateTime.of(2026, 12, 10, 21, 0), NOW);
@@ -329,6 +337,77 @@ class SeatHoldPolicyConsistencyTest {
         ReflectionTestUtils.setField(payment, "id", PAYMENT_ID);
         when(paymentRepository.findByOrderId(ORDER_ID)).thenAnswer(invocation -> Optional.of(payment));
         when(paymentRepository.findByOrderIdForUpdate(ORDER_ID)).thenAnswer(invocation -> Optional.of(payment));
+        when(paymentRepository.findById(PAYMENT_ID)).thenAnswer(invocation -> Optional.of(payment));
+        when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenAnswer(invocation -> Optional.of(payment));
+        when(paymentRepository.findOwnerUserIdByOrderId(ORDER_ID)).thenReturn(Optional.of(USER_ID));
         when(reservationRepository.findByReservationGroupIdWithSeat(GROUP_ID)).thenAnswer(invocation -> List.of(reservation));
+    }
+
+    @ParameterizedTest(name = "PG 조회 {0}")
+    @ValueSource(strings = {"DONE", "CANCELED"})
+    @DisplayName("리뷰 필수1: 우리 예약이 이미 PENDING 이 아니고 좌석을 다른 예약이 HELD 로 잡았으면, 결제 실패 처리가 그 좌석을 풀지 않는다(환불·FAIL 두 경로)")
+    void failAndReleaseDoesNotReleaseSomeoneElsesHold(String pgStatus) {
+        confirmingAfterHoldExpiry();
+        reservation.expire();   // 우리 예약은 이미 끝났고
+        seat.release();
+        seat.hold();            // 다른 예약이 같은 좌석을 다시 HELD 로 잡은 상태
+        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(
+                new TossPaymentLookupResponse(PAYMENT_KEY, ORDER_ID, pgStatus, "CARD", payment.totalAmountWithVat(), "KRW"));
+
+        RecoveryOutcome outcome = recoveryService.recover(PAYMENT_ID);
+
+        assertEquals(PaymentStatus.FAILED, payment.getStatus());
+        assertEquals(ReservationGroupStatus.EXPIRED, group.getStatus());
+        assertEquals(ReservationStatus.EXPIRED, reservation.getStatus());
+        assertEquals(SeatStatus.HELD, seat.getStatus()); // 다른 사람의 보류는 그대로
+        if (pgStatus.equals("DONE")) {
+            assertEquals(RecoveryOutcome.REFUNDED_FAILED, outcome);
+            verify(paymentGateway, times(1)).cancel(PAYMENT_KEY, "SEAT_UNAVAILABLE", "KRW", "cancel:" + PAYMENT_ID);
+        } else {
+            assertEquals(RecoveryOutcome.FAILED_RELEASED, outcome);
+            verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
+        }
+    }
+
+    @Test
+    @DisplayName("결제 실패 처리: 그룹·예약이 이미 만료된 드리프트면 결제만 FAILED 로 두고 나머지 전이는 건너뛴다(예외로 CONFIRMING 에 갇히지 않음)")
+    void failAndReleaseSkipsAlreadyExpiredGroup() {
+        confirmingAfterHoldExpiry();
+        reservation.expire();
+        seat.release();
+        group.expire();
+        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(
+                new TossPaymentLookupResponse(PAYMENT_KEY, ORDER_ID, "CANCELED", "CARD", payment.totalAmountWithVat(), "KRW"));
+
+        RecoveryOutcome outcome = recoveryService.recover(PAYMENT_ID);
+
+        assertEquals(RecoveryOutcome.FAILED_RELEASED, outcome);
+        assertEquals(PaymentStatus.FAILED, payment.getStatus());
+        assertEquals(ReservationGroupStatus.EXPIRED, group.getStatus());
+        assertEquals(ReservationStatus.EXPIRED, reservation.getStatus());
+        assertEquals(SeatStatus.AVAILABLE, seat.getStatus());
+    }
+
+    @Test
+    @DisplayName("리뷰 필수3: PG 승인 성공 → applyApproved 거절(보류 무효) → 컨트롤러 catch → 동기 재조회가 환불(cancel:{id} 1회) → FAILED 응답")
+    void controllerReconcilesRejectedApprovalIntoRefund() {
+        readyWithHoldUntil(NOW.plusSeconds(300));
+        seat.release(); // 드리프트: 예약 PENDING 인데 좌석이 HELD 가 아니다(진입 검증은 통과)
+        int amount = payment.totalAmountWithVat();
+        when(paymentGateway.confirm(PAYMENT_KEY, ORDER_ID, amount, "confirm:" + ORDER_ID)).thenReturn(done(amount));
+        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(amount));
+        PaymentApiController controller = new PaymentApiController(
+                new PaymentService(mock(PaymentPreparationService.class),
+                        new PaymentQueryService(paymentRepository, reservationRepository),
+                        confirmService, mock(com.jipi.ticket_ledger.payment.application.cancel.PaymentCancelService.class)),
+                recoveryService);
+
+        ConfirmPaymentResponse response = controller.confirmPayment(new ConfirmPaymentRequest(PAYMENT_KEY, ORDER_ID, amount), USER_ID);
+
+        assertEquals(PaymentStatus.FAILED, response.paymentStatus());
+        assertEquals(PaymentStatus.FAILED, payment.getStatus());
+        verify(paymentGateway, times(1)).confirm(PAYMENT_KEY, ORDER_ID, amount, "confirm:" + ORDER_ID);
+        verify(paymentGateway, times(1)).cancel(PAYMENT_KEY, "SEAT_UNAVAILABLE", "KRW", "cancel:" + PAYMENT_ID);
+        verify(paymentEventOutbox, never()).append(any());
     }
 }

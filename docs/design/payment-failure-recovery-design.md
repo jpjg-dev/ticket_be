@@ -117,7 +117,7 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
 | PG 조회 | 필드 일치 | 좌석 | 액션 |
 | --- | --- | --- | --- |
 | `DONE` | `orderId`+금액+통화 일치 | 보류 유효(그룹·예약 `PENDING`, 좌석 `HELD`, 보류 시간 무관) | `APPROVE`: `CONFIRMING -> APPROVED` (내정립) |
-| `DONE` | `orderId`+금액+통화 일치 | 실제로 `HELD` 아님(방어 분기) | `REFUND_THEN_FAIL(SEAT_UNAVAILABLE)`: 환불 → `CONFIRMING -> FAILED` + 아직 보류 상태인 것만 release |
+| `DONE` | `orderId`+금액+통화 일치 | 실제로 `HELD` 아님(방어 분기) | `REFUND_THEN_FAIL(SEAT_UNAVAILABLE)`: 환불 → `CONFIRMING -> FAILED`. 우리 예약이 아직 `PENDING`일 때만 예약 만료 + 좌석 release(다른 예약의 보류는 건드리지 않음). 건너뛴 전이는 `log.error` |
 | `DONE` | `orderId` 일치, 금액/통화 불일치 | - | `HOLD_MANUAL(PG_AMOUNT_MISMATCH)`: 자동 환불 없이 `CONFIRMING -> CONFIRM_REVIEW` 격리, 좌석 `HELD` 유지 |
 | `DONE` | `orderId` 불일치 | - | `HOLD_MANUAL(ORDER_ID_MISMATCH)`: 락 + 재확인 후 `CONFIRMING -> CONFIRM_REVIEW` 격리, PG 재조회 중단 |
 | `READY` / `IN_PROGRESS` / `WAITING_FOR_DEPOSIT` | - | - | `RETRY_LATER`: `CONFIRMING` 유지 후 다음 주기 재조회 |
@@ -215,6 +215,7 @@ Prometheus rule(`ticket_infra/monitoring/prometheus/rules/payment-gray-zone.yml`
 1. `GET /api/v1/admin/payments/reviews`(ROLE_ADMIN)로 대상(`paymentId`, `orderId`, `status`, `reviewReason`, 진입 시각, VAT 포함 `amount`)을 확인합니다. 판단 근거 로그(`HOLD_MANUAL decided`, `PG_CANCEL_RECOVERY_HOLD_MANUAL`/`PG_CANCEL_HOLD_MANUAL`)에 PG 쪽 orderId·상태가, 실제 격리 전이 로그(`moved to CONFIRM_REVIEW for manual review`, `HOLD_MANUAL_CANCEL_REVIEW`)에 사유가 남습니다. 전이 로그는 confirm·cancel 모두 락 후 실제 전이가 일어났을 때만 찍히므로, 경합으로 이미 해소된 건은 남지 않습니다. `paymentKey`는 마스킹되어 있습니다.
 2. 체류 알림(`OldestExceeded`)이면 먼저 PG 조회 Circuit Breaker 상태와 PG 장애 여부를 확인합니다. PG가 복구되면 다음 보정 주기에 자동 수렴하므로 상태를 직접 바꾸지 않습니다.
 3. 격리 건은 토스 콘솔에서 실제 결제 상태를 확인하고, 필요한 PG 조치(환불 등)를 **먼저** 콘솔에서 끝냅니다. 종결 API는 PG를 호출하지 않습니다.
+   - `PG_AMOUNT_MISMATCH`(PG 승인 금액·통화 불일치): 돈이 빠진 상태입니다. 원인(가격 버그·PG 데이터)을 확인하고, 토스 콘솔에서 전액 환불을 먼저 한 뒤 `resolve`(→ `FAILED`)로 종결합니다.
 4. `POST /api/v1/admin/payments/{paymentId}/resolve` body `{"reason": "1~200자"}`로 종결합니다. 한 트랜잭션에서 결제 비관적 락 → 상태 재확인 → 도메인 전이 → 예약/좌석 반영 → 감사 행(`payment_manual_resolution_audit`) 기록을 수행합니다.
    - `CONFIRM_REVIEW` → 결제 `FAILED`, 예매 그룹·예약 `EXPIRED`, 좌석 `HELD -> AVAILABLE`(`failFromReview`, `expireReservations`). 이벤트 없음(자동 FAIL 경로와 동일).
    - `CANCEL_REVIEW` → 결제 `CANCELED`, 예매 그룹·예약 `CANCELED`, 좌석 `BOOKED -> AVAILABLE`(`cancelFromReview`, `Seat.releaseBooked`) + `PaymentCanceled(source=MANUAL)` Outbox.
