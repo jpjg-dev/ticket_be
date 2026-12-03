@@ -91,21 +91,46 @@ class RecoveryPolicyTest {
     }
 
     @Test
-    @DisplayName("decide: DONE + orderId 일치 + 금액 불일치 → REFUND_THEN_FAIL(PG_DATA_MISMATCH)")
-    void doneAmountMismatchRefund() {
+    @DisplayName("decide: DONE + orderId 일치 + 금액 불일치 → 자동 환불 없이 HOLD_MANUAL(PG_AMOUNT_MISMATCH)")
+    void doneAmountMismatchHoldManual() {
         RecoveryDecision decision = RecoveryPolicy.decide(snapshot(true), lookup("DONE", "order-1", 9999, "KRW"));
 
-        assertEquals(RecoveryAction.REFUND_THEN_FAIL, decision.action());
-        assertEquals("PG_DATA_MISMATCH", decision.refundReason());
+        assertEquals(RecoveryAction.HOLD_MANUAL, decision.action());
+        assertEquals(PaymentReviewReason.PG_AMOUNT_MISMATCH, decision.reviewReason());
+        assertNull(decision.refundReason());
     }
 
     @Test
-    @DisplayName("decide: DONE + orderId 일치 + 통화 불일치 → REFUND_THEN_FAIL(PG_DATA_MISMATCH)")
-    void doneCurrencyMismatchRefund() {
+    @DisplayName("decide: DONE + orderId 일치 + 통화 불일치 → 자동 환불 없이 HOLD_MANUAL(PG_AMOUNT_MISMATCH)")
+    void doneCurrencyMismatchHoldManual() {
         RecoveryDecision decision = RecoveryPolicy.decide(snapshot(true), lookup("DONE", "order-1", 11000, "USD"));
 
-        assertEquals(RecoveryAction.REFUND_THEN_FAIL, decision.action());
-        assertEquals("PG_DATA_MISMATCH", decision.refundReason());
+        assertEquals(RecoveryAction.HOLD_MANUAL, decision.action());
+        assertEquals(PaymentReviewReason.PG_AMOUNT_MISMATCH, decision.reviewReason());
+    }
+
+    @Test
+    @DisplayName("decide: 금액 불일치는 좌석 보류 여부와 무관하게 HOLD_MANUAL(돈이 빠진 건을 자동 환불·승인하지 않는다)")
+    void amountMismatchHoldsEvenWhenSeatNotHeld() {
+        RecoveryDecision decision = RecoveryPolicy.decide(snapshot(false), lookup("DONE", "order-1", 9999, "KRW"));
+
+        assertEquals(RecoveryAction.HOLD_MANUAL, decision.action());
+        assertEquals(PaymentReviewReason.PG_AMOUNT_MISMATCH, decision.reviewReason());
+    }
+
+    @Test
+    @DisplayName("#88 decide: 보류 시간이 지났어도 좌석이 HELD(그룹·예약 PENDING)면 DONE + 일치 → APPROVE")
+    void expiredHoldButSeatHeldApproves() {
+        ReservationGroup group = group(NOW.minusSeconds(60));
+        Reservation reservation = pendingHeldReservation(group, NOW.minusSeconds(60));
+        assertTrue(group.isExpiredAt(NOW));
+
+        boolean held = group.isSeatHoldIntact(List.of(reservation));
+        RecoveryDecision decision = RecoveryPolicy.decide(
+                new RecoverySnapshot(1L, "order-1", 11000, "KRW", held), lookup("DONE", "order-1", 11000, "KRW"));
+
+        assertTrue(held);
+        assertEquals(RecoveryAction.APPROVE, decision.action());
     }
 
     @Test
@@ -136,56 +161,84 @@ class RecoveryPolicyTest {
     }
 
     @Test
-    @DisplayName("isReservationStillHeld: 모든 전제조건 참이면 true")
+    @DisplayName("isSeatHoldIntact: 그룹·예약 PENDING + 좌석 HELD 면 true")
     void heldAllConditionsTrue() {
         ReservationGroup group = group(NOW.plusSeconds(300));
         Reservation reservation = pendingHeldReservation(group, NOW.plusSeconds(300));
 
-        assertTrue(RecoveryPolicy.isReservationStillHeld(group, List.of(reservation), NOW));
+        assertTrue(group.isSeatHoldIntact(List.of(reservation)));
     }
 
     @Test
-    @DisplayName("isReservationStillHeld: 그룹이 PENDING 아니면 false")
+    @DisplayName("isSeatHoldIntact: 그룹이 PENDING 아니면 false")
     void heldFalseWhenGroupNotPending() {
         ReservationGroup group = group(NOW.plusSeconds(300));
         Reservation reservation = pendingHeldReservation(group, NOW.plusSeconds(300));
         group.confirm();
 
-        assertFalse(RecoveryPolicy.isReservationStillHeld(group, List.of(reservation), NOW));
+        assertFalse(group.isSeatHoldIntact(List.of(reservation)));
     }
 
     @Test
-    @DisplayName("isReservationStillHeld: 예약이 PENDING 아니면 false")
+    @DisplayName("isSeatHoldIntact: 예약이 PENDING 아니면 false")
     void heldFalseWhenReservationNotPending() {
         ReservationGroup group = group(NOW.plusSeconds(300));
         Reservation reservation = pendingHeldReservation(group, NOW.plusSeconds(300));
         reservation.confirm();
 
-        assertFalse(RecoveryPolicy.isReservationStillHeld(group, List.of(reservation), NOW));
+        assertFalse(group.isSeatHoldIntact(List.of(reservation)));
     }
 
     @Test
-    @DisplayName("isReservationStillHeld: 좌석이 HELD 아니면 false")
+    @DisplayName("isSeatHoldIntact: 좌석이 HELD 아니면 false")
     void heldFalseWhenSeatNotHeld() {
         ReservationGroup group = group(NOW.plusSeconds(300));
         Reservation reservation = pendingHeldReservation(group, NOW.plusSeconds(300));
         reservation.getSeat().book();
 
-        assertFalse(RecoveryPolicy.isReservationStillHeld(group, List.of(reservation), NOW));
+        assertFalse(group.isSeatHoldIntact(List.of(reservation)));
     }
 
     @Test
-    @DisplayName("isReservationStillHeld: 만료 경계(expiresAt == now)면 false")
-    void heldFalseWhenExpiredAtBoundary() {
-        ReservationGroup group = group(NOW);
-        Reservation reservation = pendingHeldReservation(group, NOW);
+    @DisplayName("#88 isSeatHoldIntact: 보류 시간(expiresAt)은 보지 않는다 — now 1ns 전·정확히 now·1ns 후·한참 전 모두 상태가 유효하면 true")
+    void holdIgnoresExpiryTime() {
+        for (Instant expiresAt : List.of(NOW.minusNanos(1), NOW, NOW.plusNanos(1), NOW.minusSeconds(600))) {
+            ReservationGroup group = group(expiresAt);
+            assertTrue(group.isSeatHoldIntact(List.of(pendingHeldReservation(group, NOW))), expiresAt.toString());
+        }
+    }
 
-        assertFalse(RecoveryPolicy.isReservationStillHeld(group, List.of(reservation), NOW));
+    @Test
+    @DisplayName("isSeatHoldIntact: 예약이 하나도 없으면 보류도 없다(false)")
+    void heldFalseWhenNoReservations() {
+        assertFalse(group(NOW.plusSeconds(300)).isSeatHoldIntact(List.of()));
+    }
+
+    @Test
+    @DisplayName("isSeatHoldIntact: 예약 여럿 중 하나만 PENDING 이 아니어도 false(전부 조건)")
+    void heldFalseWhenAnyReservationNotPending() {
+        ReservationGroup group = group(NOW.plusSeconds(300));
+        Reservation first = pendingHeldReservation(group, NOW.plusSeconds(300));
+        Reservation second = pendingHeldReservation(group, NOW.plusSeconds(300));
+        second.confirm();
+
+        assertFalse(group.isSeatHoldIntact(List.of(first, second)));
+    }
+
+    @Test
+    @DisplayName("isSeatHoldIntact: 좌석 여럿 중 하나만 HELD 가 아니어도 false(전부 조건)")
+    void heldFalseWhenAnySeatNotHeld() {
+        ReservationGroup group = group(NOW.plusSeconds(300));
+        Reservation first = pendingHeldReservation(group, NOW.plusSeconds(300));
+        Reservation second = pendingHeldReservation(group, NOW.plusSeconds(300));
+        second.getSeat().release();
+
+        assertFalse(group.isSeatHoldIntact(List.of(first, second)));
     }
 
     private ReservationGroup group(Instant expiresAt) {
         User user = new User("user@test.com", "password", "name", LocalDateTime.now());
-        return new ReservationGroup(user, NOW, expiresAt);
+        return new ReservationGroup(user, expiresAt.minusSeconds(600), expiresAt);
     }
 
     private Reservation pendingHeldReservation(ReservationGroup group, Instant expiresAt) {

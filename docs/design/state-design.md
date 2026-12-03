@@ -82,8 +82,18 @@ CANCELED -> CONFIRMED
 | `FAILED` | 결제 실패 또는 만료로 실패 처리됐습니다. |
 | `CANCELING` | 승인된 결제 취소를 시작해 PG 취소 호출 단계에 진입했습니다. 취소 결과는 아직 미확정입니다. |
 | `CANCELED` | 승인된 결제가 취소됐습니다. |
-| `CONFIRM_REVIEW` | 승인 보정이 판단하지 못해(orderId 불일치, 알 수 없는 PG 상태) 격리됐습니다. 좌석 `HELD`를 유지하고 자동 보정·만료에서 빠지며 관리자 종결만 기다립니다. |
+| `CONFIRM_REVIEW` | 승인 보정이 판단하지 못해(orderId 불일치, 알 수 없는 PG 상태, PG 승인 금액·통화 불일치) 격리됐습니다. 좌석 `HELD`를 유지하고 자동 보정·만료에서 빠지며 관리자 종결만 기다립니다. |
 | `CANCEL_REVIEW` | 취소 보정이 판단하지 못해(응답 불일치, 전액 환불 미확인, 알 수 없는 PG 상태) 격리됐습니다. 좌석 `BOOKED`를 유지하고 관리자 종결만 기다립니다. |
+
+**결제 성공 인정 시점과 좌석 보류 유효(#88):**
+
+- **결제 성공 인정 시점:** 승인 요청 진입(`READY -> CONFIRMING`)입니다.
+  - 진입 전에 보류 시간(`expiresAt`)이 지났으면 승인을 거절합니다(`PaymentConfirmValidator`). 돈이 빠지기 전이라 환불이 필요 없습니다.
+  - 진입 뒤에는 보류 시간이 지나도 좌석을 보호하고, PG 결과로 결론 냅니다. `DONE`이고 금액·통화가 일치하면 승인합니다.
+- **좌석 보류 유효:** 그룹 `PENDING` + 예약 전부 `PENDING` + 좌석 전부 `HELD`입니다. 보류 시간은 보지 않습니다.
+  - 단일 출처는 `ReservationGroup.isSeatHoldIntact`입니다. 정상 승인(`applyApproved`)과 보정(스냅샷, APPROVE 재검증)이 같은 함수를 씁니다.
+  - 만료 스케줄러는 `CONFIRMING`·`CONFIRM_REVIEW` 그룹을 건너뜁니다(`PaymentStatus.blocksReservationExpiry`). 그래서 진입 뒤 좌석은 시간으로 풀리지 않습니다.
+  - 세 경로가 같은 입력에 같은 판단을 내리는지는 `SeatHoldPolicyConsistencyTest`가 확인합니다.
 
 `CONFIRMING`, `CANCELING`과 보정 스케줄러는 현재 코드에 반영되어 있습니다. 결제 승인과 취소는 모두 PG 호출 전후로 트랜잭션을 나누고, `CONFIRMING`/`CANCELING`을 장애 복구 기준이 되는 중간 상태로 사용합니다. 두 상태는 모두 "외부 호출을 시도했지만 결과가 아직 확정되지 못한" 회색지대이며, 보정 스케줄러가 각각 `APPROVED`(또는 `FAILED`)/`CANCELED`로 수렴시킵니다.
 
@@ -138,8 +148,9 @@ PG 승인(돈이 빠짐)과 내부 상태 확정은 하나의 트랜잭션으로
 
 | PG 확인 결과 | 좌석 | 결과 |
 | --- | --- | --- |
-| `DONE` | 유효(`HELD`) | `CONFIRMING -> APPROVED` |
-| `DONE` | 소실(만료·재판매) | 환불 후 `CONFIRMING -> FAILED` |
+| `DONE` + 금액·통화 일치 | 보류 유효(그룹·예약 `PENDING`, 좌석 `HELD`). 보류 시간이 지났어도 해당 | `CONFIRMING -> APPROVED` |
+| `DONE` + 금액·통화 일치 | 실제로 `HELD`가 아님. 진입 뒤에는 만료에서 보호되므로 정상 흐름에선 없는 방어 분기 | 정상 승인은 확정하지 않고 `CONFIRMING` 유지. 보정이 환불 후 `CONFIRMING -> FAILED` |
+| `DONE` + 금액·통화 불일치 | - | 자동 환불 없이 `CONFIRMING -> CONFIRM_REVIEW`(`PG_AMOUNT_MISMATCH`), 좌석 `HELD` 유지 |
 | 미승인 | - | `CONFIRMING -> FAILED` |
 | 불명 | - | 보류, 보정 스케줄러가 이후 처리 |
 
@@ -190,7 +201,7 @@ PG 승인(돈이 빠짐)과 내부 상태 확정은 하나의 트랜잭션으로
 
 PG 승인/취소 요청 후 서버가 응답을 받지 못한 경우에는 `orderId` 조회 결과를 기준으로 내부 상태를 확정합니다. 응답을 받지 못한 채 커밋 실패나 프로세스 종료가 발생하면 결제가 `CONFIRMING`에 남고, 보정 스케줄러가 `orderId`로 PG를 재조회해 위 [confirm 재진입 정책](#confirm-재진입-정책)과 같은 기준으로 수렴시킵니다. 자세한 설계는 [결제 장애 복구 설계](payment-failure-recovery-design.md)를 참고하세요.
 
-현재 구현에서 승인 보정 대상은 오래된 `CONFIRMING`, 취소 보정 대상은 오래된 `CANCELING` 결제입니다. `CONFIRMING`의 PG 조회 결과가 `DONE`이고 예약/좌석이 아직 `PENDING/HELD`이며 금액·통화가 일치하면 내부 상태를 `APPROVED/CONFIRMED/BOOKED`로 확정합니다. PG는 `DONE`이지만 좌석이 유효하지 않거나 금액·통화가 불일치하면 환불 후 실패 상태로 정리합니다(`orderId` 자체가 불일치하거나 PG 상태를 알 수 없으면 자동 처리하지 않고 `CONFIRM_REVIEW`로 격리). 또한 confirm 요청 처리 중 회색지대로 실패하면 컨트롤러가 같은 보정 로직을 동기로 1회 시도하고, 확정되지 않으면 `CONFIRMING`으로 두어 스케줄러에 위임합니다.
+현재 구현에서 승인 보정 대상은 오래된 `CONFIRMING`, 취소 보정 대상은 오래된 `CANCELING` 결제입니다. `CONFIRMING`의 PG 조회 결과가 `DONE`이고 좌석 보류가 유효하며(보류 시간은 보지 않음) 금액·통화가 일치하면 내부 상태를 `APPROVED/CONFIRMED/BOOKED`로 확정합니다. PG는 `DONE`이지만 좌석이 실제로 `HELD`가 아니면 환불 후 실패 상태로 정리합니다(방어 분기). 금액·통화 불일치, `orderId` 불일치, 알 수 없는 PG 상태는 자동 처리하지 않고 `CONFIRM_REVIEW`로 격리합니다. 또한 confirm 요청 처리 중 회색지대로 실패하면 컨트롤러가 같은 보정 로직을 동기로 1회 시도하고, 확정되지 않으면 `CONFIRMING`으로 두어 스케줄러에 위임합니다.
 
 결제 취소도 대칭입니다. 취소 시작 시 `APPROVED -> CANCELING` 중간 상태를 PG 취소 호출 전에 먼저 커밋하고, PG 취소가 확인되면 `CANCELING -> CANCELED`로 확정하면서 예매·좌석을 함께 정리합니다. `CANCELING`인 동안에는 `ReservationGroup=CONFIRMED`, `Seat=BOOKED`를 유지하므로, 만료 스케줄러는 이 예약을 만료 대상(예매 `PENDING` + 결제가 `CONFIRMING`이 아님)으로 보지 않아 좌석을 풀지 않습니다. 따라서 `CANCELING`이 오래 남아도 이중 판매나 돈 손실은 발생하지 않고, 보정 스케줄러가 `CANCELED`로 수렴시킵니다. 마이페이지 결제 내역에는 `APPROVED`, `CANCELING`, `CANCEL_REVIEW`(취소 확인 중), `CANCELED`가 노출됩니다. 만료 후보와 만료 트랜잭션은 `CONFIRMING`과 함께 `CONFIRM_REVIEW` 결제 그룹도 건너뜁니다. 판단 불가 건의 좌석을 시간 기준으로 풀면 결제는 됐는데 좌석이 재판매되는 이중 판매가 생기기 때문입니다.
 
@@ -251,7 +262,7 @@ SELECT COUNT(*) FROM payment_outbox_requeue_audit a WHERE NOT EXISTS (SELECT 1 F
 - 다중 좌석 예매에서 부분 성공 예매 그룹 `0`을 확인했습니다.
 - 결제 승인 후 `Payment=APPROVED`, `ReservationGroup=CONFIRMED`, `Reservation=CONFIRMED`, `Seat=BOOKED` 상태 불일치 `0`을 확인했습니다.
 - PG 조회 결과가 `DONE`이고 좌석이 아직 `HELD`인 오래된 `CONFIRMING` 결제가 승인 상태로 수렴하는 것을 확인했습니다.
-- PG 조회 결과가 `DONE`이지만 좌석이 유효하지 않은 경우 환불 후 실패 상태로 정리되는 것을 확인했습니다.
+- PG 조회 결과가 `DONE`이지만 좌석이 실제로 `HELD`가 아닌 경우(정상 흐름에선 없는 방어 분기) 환불 후 실패 상태로 정리되는 것을 확인했습니다. 이때 우리 예약이 이미 끝났으면 다른 예약의 좌석 보류는 건드리지 않습니다.
 - 결제 취소 후 좌석이 다시 `AVAILABLE`로 복구되는 흐름을 확인했습니다.
 - 인기 공연 E2E 부하 테스트 후 중복 활성 좌석 배정 `0`, 부분 성공 그룹 `0`, 상태 불일치 `0`을 확인했습니다.
 
@@ -282,7 +293,7 @@ SELECT COUNT(*) FROM payment_outbox_requeue_audit a WHERE NOT EXISTS (SELECT 1 F
 - 다중 좌석 예매에서 부분 성공 예매 그룹 `0`을 확인했습니다.
 - 결제 승인 후 `Payment=APPROVED`, `ReservationGroup=CONFIRMED`, `Reservation=CONFIRMED`, `Seat=BOOKED` 상태 불일치 `0`을 확인했습니다.
 - PG 조회 결과가 `DONE`이고 좌석이 아직 `HELD`인 오래된 `CONFIRMING` 결제가 승인 상태로 수렴하는 것을 확인했습니다.
-- PG 조회 결과가 `DONE`이지만 좌석이 유효하지 않은 경우 환불 후 실패 상태로 정리되는 것을 확인했습니다.
+- PG 조회 결과가 `DONE`이지만 좌석이 실제로 `HELD`가 아닌 경우(정상 흐름에선 없는 방어 분기) 환불 후 실패 상태로 정리되는 것을 확인했습니다. 이때 우리 예약이 이미 끝났으면 다른 예약의 좌석 보류는 건드리지 않습니다.
 - 결제 취소 후 좌석이 다시 `AVAILABLE`로 복구되는 흐름을 확인했습니다.
 - 인기 공연 E2E 부하 테스트 후 중복 활성 좌석 배정 `0`, 부분 성공 그룹 `0`, 상태 불일치 `0`을 확인했습니다.
 

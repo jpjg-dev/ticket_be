@@ -131,7 +131,10 @@
 - [x] 동일 `orderId` 동시 승인 요청 후에도 승인 결제 row는 1건만 유지됩니다.
 - [x] 오래된 `CONFIRMING` 결제는 PG 조회 결과가 `DONE`이고 좌석이 `HELD`이면 승인 상태로 보정됩니다.
 - [x] PG 조회 결과가 `IN_PROGRESS`이면 `CONFIRMING/PENDING/HELD`를 유지하고, 다음 조회가 `DONE`이면 `APPROVED/CONFIRMED/BOOKED`로 수렴합니다.
-- [x] PG는 `DONE`이지만 예약/좌석이 유효하지 않으면 환불 후 실패 상태로 정리됩니다.
+- [x] PG는 `DONE`이지만 좌석이 실제로 `HELD`가 아니면(방어 분기) 환불 후 실패 상태로 정리됩니다.
+- [x] #88 보류 시간이 지났어도 `CONFIRMING` 진입 뒤 좌석이 `HELD`면 PG `DONE` + 금액·통화 일치 시 환불 없이 승인합니다(만료 보호·정상 승인·보정이 같은 판단).
+- [x] #88 PG `DONE`이지만 금액·통화가 불일치하면 자동 환불 없이 `CONFIRM_REVIEW(PG_AMOUNT_MISMATCH)`로 격리하고 좌석 `HELD`를 유지합니다.
+- [x] #88 보정과 재시도 승인이 겹쳐도 "PG 환불 + 내부 APPROVED" 조합이 생기지 않습니다.
 - [x] 승인 회로가 OPEN이면 `READY`를 `CONFIRMING`으로 바꾸기 전에 `503`으로 거절합니다.
 - [x] 승인 permit 획득 후 결과가 불명이면 `CONFIRMING`을 유지해 보정 대상으로 남깁니다.
 - [x] PG 일반 4xx 거절은 Circuit Breaker 실패율에 포함하지 않습니다.
