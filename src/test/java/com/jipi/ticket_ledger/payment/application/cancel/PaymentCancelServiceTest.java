@@ -133,14 +133,20 @@ class PaymentCancelServiceTest {
                 .thenThrow(new PaymentGatewayException("boom"));
         when(paymentGateway.getPaymentByPaymentKey("pay-key-1"))
                 .thenReturn(new TossPaymentLookupResponse("pay-key-1", "order-1", "CANCELED", "CARD", 11000, "KRW"));
+        when(paymentCancelTransactionService.applyDecision(eq(PAYMENT_ID), any(CancelDecision.class), eq(PaymentEventSource.NORMAL)))
+                .thenReturn(true);
 
-        paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
+        PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
 
+        assertEquals(PaymentStatus.CANCELED, result);
         verify(paymentCancelTransactionService).applyDecision(
                 eq(PAYMENT_ID),
                 any(CancelDecision.class),
                 eq(PaymentEventSource.NORMAL)
         );
+        // 실제 전이(true)로 확정한 것이므로 경합 재조회를 하지 않는다.
+        verify(paymentCancelTransactionService, never()).findStatus(any());
+        verifyNoInteractions(paymentRecoveryMetrics);
     }
 
     @Test
@@ -152,9 +158,14 @@ class PaymentCancelServiceTest {
         when(paymentGateway.getPaymentByPaymentKey("pay-key-1"))
                 .thenReturn(new TossPaymentLookupResponse("pay-key-1", "order-1", "DONE", "CARD", 11000, "KRW"));
 
-        paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
+        PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
 
+        // KEEP_CANCELING: 미확정을 "취소 완료"로 응답하지 않는다.
+        assertEquals(PaymentStatus.CANCELING, result);
         verify(paymentCancelTransactionService, never()).applyDecision(any(), any(), any());
+        verify(paymentCancelTransactionService, never()).holdForReview(any(), any());
+        verify(paymentCancelTransactionService, never()).findStatus(any());
+        verifyNoInteractions(paymentRecoveryMetrics);
     }
 
     @Test
@@ -166,9 +177,14 @@ class PaymentCancelServiceTest {
         when(paymentGateway.getPaymentByPaymentKey("pay-key-1"))
                 .thenThrow(new PaymentGatewayException("timeout"));
 
-        paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
+        PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
 
+        // CANCEL_UNRESOLVED: 결과를 모르므로 CANCELING 으로 응답한다.
+        assertEquals(PaymentStatus.CANCELING, result);
         verify(paymentCancelTransactionService, never()).applyDecision(any(), any(), any());
+        verify(paymentCancelTransactionService, never()).holdForReview(any(), any());
+        verify(paymentCancelTransactionService, never()).findStatus(any());
+        verifyNoInteractions(paymentRecoveryMetrics);
     }
 
     @Test
@@ -177,9 +193,11 @@ class PaymentCancelServiceTest {
         when(paymentCancelTransactionService.markCanceling(PAYMENT_ID, OWNER_ID))
                 .thenReturn(CancelingPaymentSnapshot.alreadyCanceled(PAYMENT_ID, "order-1", 10L));
 
-        paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
+        PaymentStatus result = paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", OWNER_ID);
 
+        assertEquals(PaymentStatus.CANCELED, result);
         verifyNoInteractions(paymentGateway);
+        verify(paymentCancelTransactionService, never()).findStatus(any());
         verify(paymentCancelTransactionService, never()).applyDecision(any(), any(), any());
     }
 
