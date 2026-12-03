@@ -81,6 +81,11 @@ public class PaymentConfirmTransactionService {
         }
 
         List<Reservation> reservations = ReservationRepository.requireWithSeat(reservationRepository, payment.getReservationGroup().getId());
+        // 보정과 같은 좌석 보류 유효 판단. 보류 시간이 지나도 CONFIRMING 진입 뒤라 좌석이 보호되므로 승인한다.
+        // 좌석이 실제로 HELD 가 아니면 확정하지 않고 CONFIRMING 으로 남긴다 → 컨트롤러 동기 재조회·보정이 같은 판단으로 처리한다.
+        if (!payment.getReservationGroup().isSeatHoldIntact(reservations)) {
+            throw new IllegalStateException("좌석 보류가 유효하지 않아 결제를 확정할 수 없습니다.");
+        }
         payment.approve(approval.paymentKey(), approval.method(), approval.status(), clock.instant());
         payment.getReservationGroup().confirm();
         reservations.forEach(reservation -> {

@@ -116,9 +116,9 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
 
 | PG 조회 | 필드 일치 | 좌석 | 액션 |
 | --- | --- | --- | --- |
-| `DONE` | `orderId`+금액+통화 일치 | 유효(`HELD`) | `APPROVE`: `CONFIRMING -> APPROVED` (내정립) |
-| `DONE` | `orderId`+금액+통화 일치 | 소실(만료·재판매) | `REFUND_THEN_FAIL(SEAT_UNAVAILABLE)`: 환불 → `CONFIRMING -> FAILED` + 좌석 release |
-| `DONE` | `orderId` 일치, 금액/통화 불일치 | - | `REFUND_THEN_FAIL(PG_DATA_MISMATCH)`: 환불 → `CONFIRMING -> FAILED` + `log.error` |
+| `DONE` | `orderId`+금액+통화 일치 | 보류 유효(그룹·예약 `PENDING`, 좌석 `HELD`, 보류 시간 무관) | `APPROVE`: `CONFIRMING -> APPROVED` (내정립) |
+| `DONE` | `orderId`+금액+통화 일치 | 실제로 `HELD` 아님(방어 분기) | `REFUND_THEN_FAIL(SEAT_UNAVAILABLE)`: 환불 → `CONFIRMING -> FAILED` + 아직 보류 상태인 것만 release |
+| `DONE` | `orderId` 일치, 금액/통화 불일치 | - | `HOLD_MANUAL(PG_AMOUNT_MISMATCH)`: 자동 환불 없이 `CONFIRMING -> CONFIRM_REVIEW` 격리, 좌석 `HELD` 유지 |
 | `DONE` | `orderId` 불일치 | - | `HOLD_MANUAL(ORDER_ID_MISMATCH)`: 락 + 재확인 후 `CONFIRMING -> CONFIRM_REVIEW` 격리, PG 재조회 중단 |
 | `READY` / `IN_PROGRESS` / `WAITING_FOR_DEPOSIT` | - | - | `RETRY_LATER`: `CONFIRMING` 유지 후 다음 주기 재조회 |
 | `ABORTED` / `EXPIRED` / `CANCELED` | - | - | `FAIL`: `CONFIRMING -> FAILED` + 좌석 release |
@@ -136,8 +136,15 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
 | 승인 | 응답값 불일치 | `HOLD_MANUAL(PG_RESPONSE_MISMATCH)`: `CANCEL_REVIEW` |
 | 그 외 status | - | `HOLD_MANUAL(UNKNOWN_PG_STATUS)`: `CANCEL_REVIEW` |
 
-- 만료로 좌석이 풀린 경우 무리하게 재확정하지 않고 환불합니다. 환불 호출 자체가 실패하면 다음 주기에 재시도합니다(멱등 cancel).
-- **금액/통화 불일치**는 대개 우리 계산/파싱 문제입니다. 조회는 `orderId`로 하므로 응답 row는 우리 결제건이 확실하고, 고객이 낸 금액 그대로 환불(`PG_DATA_MISMATCH`)하면 고객 피해가 없습니다. 단, 가격 버그를 은폐하지 않도록 기대값 vs PG값을 `log.error`로 남깁니다.
+- **좌석 보류 유효(#88):** 결제 성공 인정 시점은 승인 요청 진입(`READY -> CONFIRMING`)입니다.
+  - 진입 뒤에는 보류 시간이 지나도 만료 스케줄러가 좌석을 풀지 않습니다(`blocksReservationExpiry`).
+  - 그래서 보정도 보류 시간을 보지 않고, 그룹·예약·좌석 상태만으로 판단합니다(`ReservationGroup.isSeatHoldIntact`). 정상 승인 `applyApproved`와 같은 함수입니다.
+  - 예전에는 보정만 `expiresAt`을 봤습니다. 그래서 보류 시간이 지난 `CONFIRMING`을 보정은 환불로, 재시도 승인은 확정으로 판단해, 둘이 겹치면 "PG 환불 + 내부 APPROVED"가 남을 수 있었습니다(#88).
+- **좌석 유실 방어 분기:** 좌석이 실제로 `HELD`가 아니면 환불합니다. 정상 흐름에선 생기지 않습니다. 이 경우 정상 승인도 확정하지 않고(`applyApproved`가 거절) `CONFIRMING`으로 남깁니다. 환불 호출 자체가 실패하면 다음 주기에 재시도합니다(멱등 cancel).
+- **금액/통화 불일치:** `HOLD_MANUAL(PG_AMOUNT_MISMATCH)`로 격리합니다. 대개 우리 계산·파싱 문제이거나 PG 데이터 이상입니다.
+  - 자동 환불로 덮으면 가격 버그가 묻히므로 `CONFIRM_REVIEW`로 격리하고, 사람이 원인을 보고 종결합니다.
+  - 정상 승인 경로에서는 `PaymentPgApprovalValidator`가 불일치를 거절합니다. 그러면 컨트롤러 동기 재조회가 같은 보정 결정으로 격리합니다.
+  - 사유 값은 `V10__add_pg_amount_mismatch_review_reason.sql`에서 CHECK에 추가했습니다.
 - **`orderId` 불일치**는 우리 결제건 여부 자체가 의심스러워(다른 주문 환불 위험) 자동 환불/실패를 하지 않고 `CONFIRM_REVIEW`로 격리한 뒤 알립니다. `orderId`로 조회하는 한 현실적으로 거의 발생하지 않는 방어 분기입니다.
 - **`REVERT` 없음**: cancel 결정에는 `CANCELING -> APPROVED` 복귀가 없습니다. 탈출구는 `FINALIZE`(→`CANCELED`), `HOLD_MANUAL`(→`CANCEL_REVIEW` 격리), `CANCEL_AGAIN`(→`CANCELING` 유지)뿐입니다.
 - **전액 취소 확정 기준**: 본 시스템은 부분 취소를 제공하지 않습니다. PG 상태가 `CANCELED` 또는 `PARTIAL_CANCELED`여도 `paymentKey`·원결제 금액·통화가 일치하고 `balanceAmount=0`인 경우에만 전액 환불로 확정합니다. 잔액이 남거나 불명확하면 `CANCEL_REVIEW`로 격리하고 `BOOKED`를 유지합니다(트레이드오프 4).
@@ -235,7 +242,8 @@ CONSTRAINT payments_status_check
     CHECK (status IN ('READY', 'CONFIRMING', 'APPROVED', 'FAILED', 'CANCELED', 'CANCELING',
                       'CONFIRM_REVIEW', 'CANCEL_REVIEW')),
 CONSTRAINT payments_review_reason_check
-    CHECK (review_reason IN ('ORDER_ID_MISMATCH', 'UNKNOWN_PG_STATUS', 'PG_RESPONSE_MISMATCH', 'REFUND_NOT_CONFIRMED')),
+    CHECK (review_reason IN ('ORDER_ID_MISMATCH', 'UNKNOWN_PG_STATUS', 'PG_RESPONSE_MISMATCH', 'REFUND_NOT_CONFIRMED',
+                             'PG_AMOUNT_MISMATCH')),   -- PG_AMOUNT_MISMATCH 는 V10 에서 추가
 CONSTRAINT payments_review_status_reason_check   -- REVIEW 상태면 사유 필수
     CHECK (status NOT IN ('CONFIRM_REVIEW', 'CANCEL_REVIEW') OR review_reason IS NOT NULL)
 ```
@@ -245,7 +253,7 @@ CONSTRAINT payments_review_status_reason_check   -- REVIEW 상태면 사유 필�
 - **금액 스냅샷(`V6__add_payment_amount_snapshot.sql`)**:
   - `amount`(좌석 합계, 부가세 제외) 옆에 `vat_amount`, `total_amount`를 `NOT NULL`로 저장합니다. `CHECK (total_amount = amount + vat_amount)`도 겁니다.
   - `Payment` 생성자가 `PaymentAmount`로 한 번 계산해 저장합니다. 이후 승인 요청 금액, 승인 검증(요청·PG 응답 대조), 보정, 환불·취소, 이벤트, 수동 확인 목록은 모두 저장값(`totalAmountWithVat()`)을 씁니다.
-  - VAT 규칙이 바뀌어도 이미 만든 결제의 기대 금액은 바뀌지 않습니다. 다시 계산하면 진행 중인 결제의 PG 금액 대조가 어긋나 `PG_DATA_MISMATCH` 환불로 빠질 수 있었습니다.
+  - VAT 규칙이 바뀌어도 이미 만든 결제의 기대 금액은 바뀌지 않습니다. 다시 계산하면 진행 중인 결제의 PG 금액 대조가 어긋나 금액 불일치(현재는 `PG_AMOUNT_MISMATCH` 격리)로 빠질 수 있었습니다.
   - 기존 행은 같은 규칙(10%, 원 단위 반올림)으로 백필했고, Java 계산과 같은지는 `PaymentAmountSnapshotMigrationTest`가 확인합니다.
 
 ## 회색지대 조회 인덱스

@@ -1,5 +1,6 @@
 package com.jipi.ticket_ledger.reservation.domain;
 
+import com.jipi.ticket_ledger.seat.domain.SeatStatus;
 import com.jipi.ticket_ledger.user.domain.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -53,6 +54,20 @@ public class ReservationGroup {
 
     public boolean isExpiredAt(Instant now) {
         return !this.expiresAt.isAfter(now);
+    }
+
+    /**
+     * 좌석 보류 유효 판단의 단일 출처: 그룹 PENDING + 예약 전부 PENDING + 좌석 전부 HELD.
+     * <p>
+     * 보류 시간(expiresAt)은 보지 않는다. 결제 성공 인정 시점은 승인 요청 진입(READY → CONFIRMING)이고, 그 전의 만료는
+     * PaymentConfirmValidator 가 거절한다. 진입 후에는 만료 스케줄러가 CONFIRMING/CONFIRM_REVIEW 그룹을 건드리지 않으므로
+     * (PaymentStatus.blocksReservationExpiry) 좌석이 보호되고, PG 결과로 결론 낸다. 정상 승인(applyApproved)과
+     * 보정(스냅샷·APPROVE 재검증)이 같은 이 함수를 써서 같은 입력에 같은 판단을 내린다.
+     */
+    public boolean isSeatHoldIntact(List<Reservation> reservations) {
+        return this.status == ReservationGroupStatus.PENDING
+                && reservations.stream().allMatch(reservation -> reservation.getStatus() == ReservationStatus.PENDING)
+                && reservations.stream().allMatch(reservation -> reservation.getSeat().getStatus() == SeatStatus.HELD);
     }
 
     public void confirm() {

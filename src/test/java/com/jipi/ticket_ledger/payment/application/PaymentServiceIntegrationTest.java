@@ -827,8 +827,8 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("recoverConfirmingPayments: PG DONE이지만 예약이 만료돼 좌석이 유효하지 않으면 환불 후 FAILED로 정리하고 좌석을 푼다")
-    void recoverConfirmingPaymentDoneButExpiredRefunds() {
+    @DisplayName("#88 recoverConfirmingPayments: 보류 시간이 지났어도 CONFIRMING 진입 뒤 좌석이 HELD 면 PG DONE + 일치 → 환불 없이 승인한다")
+    void recoverConfirmingPaymentDoneAfterHoldExpiryApproves() {
         Fixture fixture = createPendingReservationFixture(true); // 만료된 예약: group expiresAt 과거, 좌석은 아직 HELD
         Payment ready = paymentRepository.save(new Payment(
                 reservationGroupRepository.findById(fixture.reservationGroupId).orElseThrow(),
@@ -855,9 +855,6 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
                         totalAmountWithVat,
                         "KRW"
                 ));
-        when(paymentGateway.cancel("pay-key-refunded", "SEAT_UNAVAILABLE", "KRW", "cancel:" + ready.getId()))
-                .thenReturn(new TossCancelResponse("pay-key-refunded", "CANCELED", totalAmountWithVat, "KRW"));
-
         int recoveredCount = paymentRecoveryService.reconcileStaleConfirmingPayments(java.time.Duration.ZERO, Integer.MAX_VALUE);
 
         Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
@@ -866,18 +863,17 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         Seat seat = seatRepository.findById(fixture.seatId).orElseThrow();
 
         assertEquals(1, recoveredCount);
-        assertEquals(PaymentStatus.FAILED, payment.getStatus());
-        assertEquals(ReservationGroupStatus.EXPIRED, group.getStatus());
-        assertEquals(ReservationStatus.EXPIRED, reservation.getStatus());
-        assertEquals(SeatStatus.AVAILABLE, seat.getStatus());
-        verify(paymentGateway, times(1))
-                .cancel("pay-key-refunded", "SEAT_UNAVAILABLE", "KRW", "cancel:" + ready.getId());
+        assertEquals(PaymentStatus.APPROVED, payment.getStatus());
+        assertEquals(ReservationGroupStatus.CONFIRMED, group.getStatus());
+        assertEquals(ReservationStatus.CONFIRMED, reservation.getStatus());
+        assertEquals(SeatStatus.BOOKED, seat.getStatus());
+        verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
-    @DisplayName("recoverConfirmingPayments: 좌석 유실 환불이 타임아웃되면 CONFIRMING을 유지하고 다음 주기에 재시도한다")
+    @DisplayName("recoverConfirmingPayments: 좌석이 실제로 HELD 가 아니면(방어 분기) 환불하고, 환불이 타임아웃되면 CONFIRMING 을 유지해 다음 주기에 재시도한다")
     void recoverConfirmingPaymentDoneButRefundTimeoutKeepsConfirmingForRetry() {
-        Fixture fixture = createPendingReservationFixture(true);
+        Fixture fixture = createPendingReservationFixture(false);
         Payment ready = paymentRepository.save(new Payment(
                 reservationGroupRepository.findById(fixture.reservationGroupId).orElseThrow(),
                 fixture.price,
@@ -892,6 +888,8 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
             Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
             payment.confirming(java.time.Instant.now());
             ReflectionTestUtils.setField(payment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
+            // 정상 흐름에선 생기지 않는 드리프트: CONFIRMING 인데 좌석이 HELD 가 아니다.
+            seatRepository.findById(fixture.seatId).orElseThrow().release();
         });
 
         TossPaymentLookupResponse lookupResponse = new TossPaymentLookupResponse(
@@ -919,7 +917,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         assertEquals(PaymentStatus.CONFIRMING, stillConfirming.getStatus());
         assertEquals(ReservationGroupStatus.PENDING, stillPendingGroup.getStatus());
         assertEquals(ReservationStatus.PENDING, stillPendingReservation.getStatus());
-        assertEquals(SeatStatus.HELD, stillHeldSeat.getStatus());
+        assertEquals(SeatStatus.AVAILABLE, stillHeldSeat.getStatus());
 
         int secondRecoveredCount = paymentRecoveryService.reconcileStaleConfirmingPayments(java.time.Duration.ZERO, Integer.MAX_VALUE);
 
@@ -991,8 +989,8 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("recoverConfirmingPayments: PG DONE이지만 금액이 불일치하면 환불 후 FAILED로 정리하고 좌석을 푼다")
-    void recoverConfirmingPaymentDoneButAmountMismatchRefunds() {
+    @DisplayName("#88 recoverConfirmingPayments: PG DONE이지만 금액이 불일치하면 자동 환불하지 않고 CONFIRM_REVIEW(PG_AMOUNT_MISMATCH)로 격리하고 좌석을 잡아 둔다")
+    void recoverConfirmingPaymentDoneButAmountMismatchMovesToConfirmReview() {
         Fixture fixture = createPendingReservationFixture(false); // 유효한 예약, 좌석은 HELD
         Payment ready = paymentPreparationService.readyPayment(fixture.reservationGroupId, fixture.userId);
         paymentIds.add(ready.getId());
@@ -1014,9 +1012,6 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
                         totalAmountWithVat + 1, // 우리 기대 금액과 불일치
                         "KRW"
                 ));
-        when(paymentGateway.cancel("pay-key-amount-mismatch", "PG_DATA_MISMATCH", "KRW", "cancel:" + ready.getId()))
-                .thenReturn(new TossCancelResponse("pay-key-amount-mismatch", "CANCELED", totalAmountWithVat + 1, "KRW"));
-
         int recoveredCount = paymentRecoveryService.reconcileStaleConfirmingPayments(java.time.Duration.ZERO, Integer.MAX_VALUE);
 
         Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
@@ -1024,13 +1019,13 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         Reservation reservation = reservationRepository.findById(fixture.firstReservationId).orElseThrow();
         Seat seat = seatRepository.findById(fixture.seatId).orElseThrow();
 
-        assertEquals(1, recoveredCount);
-        assertEquals(PaymentStatus.FAILED, payment.getStatus());
-        assertEquals(ReservationGroupStatus.EXPIRED, group.getStatus());
-        assertEquals(ReservationStatus.EXPIRED, reservation.getStatus());
-        assertEquals(SeatStatus.AVAILABLE, seat.getStatus());
-        verify(paymentGateway, times(1))
-                .cancel("pay-key-amount-mismatch", "PG_DATA_MISMATCH", "KRW", "cancel:" + ready.getId());
+        assertEquals(0, recoveredCount);
+        assertEquals(PaymentStatus.CONFIRM_REVIEW, payment.getStatus());
+        assertEquals(PaymentReviewReason.PG_AMOUNT_MISMATCH, payment.getReviewReason());
+        assertEquals(ReservationGroupStatus.PENDING, group.getStatus());
+        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+        assertEquals(SeatStatus.HELD, seat.getStatus());
+        verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test

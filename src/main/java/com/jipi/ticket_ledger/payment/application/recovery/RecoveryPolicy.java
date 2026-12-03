@@ -1,16 +1,7 @@
 package com.jipi.ticket_ledger.payment.application.recovery;
 
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
-import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayState;
 import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
-import com.jipi.ticket_ledger.reservation.domain.Reservation;
-import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
-import com.jipi.ticket_ledger.reservation.domain.ReservationGroupStatus;
-import com.jipi.ticket_ledger.reservation.domain.ReservationStatus;
-import com.jipi.ticket_ledger.seat.domain.SeatStatus;
-
-import java.time.Instant;
-import java.util.List;
 
 /**
  * CONFIRMING 회색지대 보정의 결정 로직. 순수 함수만 담아 트랜잭션/외부호출과 분리한다.
@@ -27,9 +18,12 @@ final class RecoveryPolicy {
      *   <li>PG 최종 실패/취소(ABORTED/EXPIRED/CANCELED) → FAIL</li>
      *   <li>알 수 없는 PG 상태 → HOLD_MANUAL(UNKNOWN_PG_STATUS)</li>
      *   <li>DONE + orderId 불일치 → HOLD_MANUAL(ORDER_ID_MISMATCH)</li>
-     *   <li>DONE + orderId 일치 + 금액/통화 불일치 → REFUND_THEN_FAIL(PG_DATA_MISMATCH)</li>
-     *   <li>DONE + 전 필드 일치 + 좌석 유효 → APPROVE</li>
-     *   <li>DONE + 전 필드 일치 + 좌석 유실 → REFUND_THEN_FAIL(SEAT_UNAVAILABLE)</li>
+     *   <li>DONE + orderId 일치 + 금액/통화 불일치 → HOLD_MANUAL(PG_AMOUNT_MISMATCH). 우리 계산과 PG 기록이 어긋난 건은
+     *       자동 환불로 덮지 않고 CONFIRM_REVIEW 로 격리해 사람이 원인(가격 버그·PG 데이터)을 보고 종결한다.</li>
+     *   <li>DONE + 전 필드 일치 + 좌석 보류 유효 → APPROVE. 보류 시간(expiresAt)이 지났어도 승인 요청 진입(CONFIRMING) 뒤라
+     *       좌석이 보호되므로 승인한다(ReservationGroup.isSeatHoldIntact).</li>
+     *   <li>DONE + 전 필드 일치 + 좌석이 실제로 HELD 가 아님 → REFUND_THEN_FAIL(SEAT_UNAVAILABLE). CONFIRMING 은 만료에서
+     *       보호되므로 정상 흐름에선 나오지 않는 방어 분기다.</li>
      * </ul>
      */
     static RecoveryDecision decide(RecoverySnapshot snapshot, PaymentGatewayPayment lookup) {
@@ -55,7 +49,7 @@ final class RecoveryPolicy {
         boolean amountMatch = snapshot.expectedAmount().equals(lookup.totalAmount());
         boolean currencyMatch = snapshot.currency().equals(lookup.currency());
         if (!amountMatch || !currencyMatch) {
-            return RecoveryDecision.refundThenFail("PG_DATA_MISMATCH");
+            return RecoveryDecision.holdManual(PaymentReviewReason.PG_AMOUNT_MISMATCH);
         }
 
         if (snapshot.reservationHeld()) {
@@ -64,13 +58,4 @@ final class RecoveryPolicy {
         return RecoveryDecision.refundThenFail("SEAT_UNAVAILABLE");
     }
 
-    /**
-     * 좌석 선점이 여전히 유효한지 판정하는 술어. 스냅샷 빌더와 apply 재검증이 동일하게 호출하는 단일 출처.
-     */
-    static boolean isReservationStillHeld(ReservationGroup group, List<Reservation> reservations, Instant now) {
-        return group.getStatus() == ReservationGroupStatus.PENDING
-                && !group.isExpiredAt(now)
-                && reservations.stream().allMatch(reservation -> reservation.getStatus() == ReservationStatus.PENDING)
-                && reservations.stream().allMatch(reservation -> reservation.getSeat().getStatus() == SeatStatus.HELD);
-    }
 }

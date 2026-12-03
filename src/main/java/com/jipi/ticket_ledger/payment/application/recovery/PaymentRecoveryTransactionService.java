@@ -8,6 +8,9 @@ import com.jipi.ticket_ledger.payment.application.event.PaymentEvent;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentEventOutbox;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
+import com.jipi.ticket_ledger.reservation.domain.ReservationGroupStatus;
+import com.jipi.ticket_ledger.reservation.domain.ReservationStatus;
+import com.jipi.ticket_ledger.seat.domain.SeatStatus;
 import com.jipi.ticket_ledger.reservation.domain.ReservationRepository;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
 import lombok.RequiredArgsConstructor;
@@ -46,8 +49,8 @@ public class PaymentRecoveryTransactionService {
 
         List<Reservation> reservations =
                 reservationRepository.findByReservationGroupIdWithSeat(payment.getReservationGroup().getId());
-        boolean reservationHeld =
-                RecoveryPolicy.isReservationStillHeld(payment.getReservationGroup(), reservations, clock.instant());
+        // 좌석 보류 유효 판단은 정상 승인(applyApproved)과 같은 단일 출처를 쓴다. 보류 시간은 보지 않는다(CONFIRMING 보호).
+        boolean reservationHeld = payment.getReservationGroup().isSeatHoldIntact(reservations);
 
         return new RecoverySnapshot(
                 payment.getId(),
@@ -93,8 +96,8 @@ public class PaymentRecoveryTransactionService {
         switch (decision.action()) {
             case APPROVE -> {
                 Instant approvedAt = clock.instant();
-                // 스냅샷 시점 이후 좌석이 유실됐을 수 있으므로 락 하에서 다시 검증한다.
-                if (!RecoveryPolicy.isReservationStillHeld(payment.getReservationGroup(), reservations, approvedAt)) {
+                // 스냅샷 시점 이후 좌석이 유실됐을 수 있으므로 락 하에서 다시 검증한다(스냅샷과 같은 판단 함수).
+                if (!payment.getReservationGroup().isSeatHoldIntact(reservations)) {
                     log.warn("Seat lost before approval apply, deferring to next cycle. paymentId={} orderId={}",
                             payment.getId(), payment.getOrderId());
                     return RecoveryOutcome.SEAT_LOST_DEFERRED;
@@ -141,12 +144,21 @@ public class PaymentRecoveryTransactionService {
         });
     }
 
+    // 결제는 실패로, 보류는 풀어 준다. 좌석 유실(SEAT_UNAVAILABLE) 방어 분기는 좌석·예약이 이미 보류 상태가 아닐 때
+    // 들어오므로, 아직 원래 상태(그룹·예약 PENDING, 좌석 HELD)인 것만 도메인 메서드로 전이한다. 그렇지 않으면 환불은
+    // 끝났는데 전이 예외로 CONFIRMING 이 남아 매 주기 환불을 다시 시도하게 된다.
     private void failAndRelease(Payment payment, List<Reservation> reservations) {
         payment.fail();
-        payment.getReservationGroup().expire();
+        if (payment.getReservationGroup().getStatus() == ReservationGroupStatus.PENDING) {
+            payment.getReservationGroup().expire();
+        }
         reservations.forEach(reservation -> {
-            reservation.expire();
-            reservation.getSeat().release();
+            if (reservation.getStatus() == ReservationStatus.PENDING) {
+                reservation.expire();
+            }
+            if (reservation.getSeat().getStatus() == SeatStatus.HELD) {
+                reservation.getSeat().release();
+            }
         });
     }
 }
