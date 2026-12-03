@@ -14,6 +14,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.RedisConnectionException;
+import org.redisson.client.RedisException;
 
 import java.time.Duration;
 import java.util.List;
@@ -199,6 +200,61 @@ class RedisSeatLockManagerTest {
             assertThrows(SeatLockBusyException.class, () -> seatLockManager.acquire(List.of(10L)));
 
             verify(seat10Lock, never()).unlock();
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void releasesPartiallyAcquiredLocksWhenRedissonWrapsInterruptAsRuntimeException() throws InterruptedException {
+        when(redissonClient.getLock("ticketledger:lock:seat:10")).thenReturn(seat10Lock);
+        when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
+        when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
+        // Redisson CommandAsyncService.get: InterruptedException 을 잡아 플래그를 다시 세우고 RedisException 으로 던진다.
+        when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenAnswer(invocation -> {
+            Thread.currentThread().interrupt();
+            throw new RedisException(new InterruptedException("shutdown"));
+        });
+        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
+        AtomicBoolean interruptedDuringUnlock = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            interruptedDuringUnlock.set(Thread.currentThread().isInterrupted());
+            return null;
+        }).when(seat10Lock).unlock();
+
+        try {
+            SeatLockInfrastructureException result = assertThrows(
+                    SeatLockInfrastructureException.class,
+                    () -> seatLockManager.acquire(List.of(10L, 20L))
+            );
+
+            assertFalse(result.isFallbackSafe());
+            verify(seat10Lock).unlock();
+            assertFalse(interruptedDuringUnlock.get());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void failsClosedAndKeepsInterruptFlagWhenReleaseFailsAfterInterrupt() throws InterruptedException {
+        when(redissonClient.getLock("ticketledger:lock:seat:10")).thenReturn(seat10Lock);
+        when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
+        when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
+        when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenThrow(new InterruptedException("shutdown"));
+        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
+        org.mockito.Mockito.doThrow(new RedisConnectionException("unlock response lost"))
+                .when(seat10Lock).unlock();
+
+        try {
+            SeatLockInfrastructureException result = assertThrows(
+                    SeatLockInfrastructureException.class,
+                    () -> seatLockManager.acquire(List.of(10L, 20L))
+            );
+
+            assertFalse(result.isFallbackSafe());
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
