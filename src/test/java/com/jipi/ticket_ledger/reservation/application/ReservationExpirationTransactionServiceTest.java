@@ -27,6 +27,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -149,6 +150,50 @@ class ReservationExpirationTransactionServiceTest {
         verify(reservationRepository, never()).findByReservationGroupIdWithSeat(9L);
     }
 
+    @Test
+    @DisplayName("expireGroup: 보류 시각이 now 보다 1ns 라도 남았으면 만료하지 않는다(PENDING·HELD·READY 유지)")
+    void doesNotExpireGroupBeforeExpiresAt() {
+        Instant now = Instant.parse("2026-12-04T00:00:00Z");
+        ReservationExpirationTransactionService fixedClockService = new ReservationExpirationTransactionService(
+                reservationRepository, paymentRepository, reservationGroupRepository, Clock.fixed(now, ZoneOffset.UTC));
+        Fixture fixture = createFixture(21L, now, now.plusNanos(1));
+        when(paymentRepository.findByReservationGroupIdForUpdate(21L)).thenReturn(Optional.of(fixture.payment()));
+        when(reservationGroupRepository.findByIdForUpdate(21L)).thenReturn(Optional.of(fixture.group()));
+        // 시각 가드가 없으면 이 예약을 읽어 만료시킨다. 가드가 있으면 호출되지 않으므로 lenient.
+        lenient().when(reservationRepository.findByReservationGroupIdWithSeat(21L)).thenReturn(fixture.reservations());
+
+        int expiredCount = fixedClockService.expireGroup(21L, "SCHEDULER");
+
+        assertEquals(0, expiredCount);
+        assertEquals(ReservationGroupStatus.PENDING, fixture.group().getStatus());
+        assertEquals(PaymentStatus.READY, fixture.payment().getStatus());
+        fixture.reservations().forEach(reservation -> {
+            assertEquals(ReservationStatus.PENDING, reservation.getStatus());
+            assertEquals(SeatStatus.HELD, reservation.getSeat().getStatus());
+        });
+        verify(reservationRepository, never()).findByReservationGroupIdWithSeat(21L);
+    }
+
+    @Test
+    @DisplayName("expireGroup: 보류 시각이 정확히 now 면 만료한다(경계 포함)")
+    void expiresGroupExactlyAtExpiresAt() {
+        Instant now = Instant.parse("2026-12-04T00:00:00Z");
+        ReservationExpirationTransactionService fixedClockService = new ReservationExpirationTransactionService(
+                reservationRepository, paymentRepository, reservationGroupRepository, Clock.fixed(now, ZoneOffset.UTC));
+        Fixture fixture = createFixture(22L, now.minusSeconds(600), now);
+        prepare(fixture);
+
+        int expiredCount = fixedClockService.expireGroup(22L, "SCHEDULER");
+
+        assertEquals(2, expiredCount);
+        assertEquals(ReservationGroupStatus.EXPIRED, fixture.group().getStatus());
+        assertEquals(PaymentStatus.FAILED, fixture.payment().getStatus());
+        fixture.reservations().forEach(reservation -> {
+            assertEquals(ReservationStatus.EXPIRED, reservation.getStatus());
+            assertEquals(SeatStatus.AVAILABLE, reservation.getSeat().getStatus());
+        });
+    }
+
     private void prepare(Fixture fixture) {
         Long groupId = fixture.group().getId();
         when(paymentRepository.findByReservationGroupIdForUpdate(groupId)).thenReturn(Optional.of(fixture.payment()));
@@ -157,10 +202,14 @@ class ReservationExpirationTransactionServiceTest {
     }
 
     private Fixture createFixture(Long groupId) {
+        Instant occurredAt = clock.instant();
+        return createFixture(groupId, occurredAt, occurredAt.minusSeconds(1));
+    }
+
+    private Fixture createFixture(Long groupId, Instant occurredAt, Instant expiresAt) {
         User user = new User("user@test.com", "password", "테스터", LocalDateTime.now());
         LocalDateTime now = LocalDateTime.now();
-        Instant occurredAt = clock.instant();
-        ReservationGroup group = new ReservationGroup(user, occurredAt, occurredAt.minusSeconds(1));
+        ReservationGroup group = new ReservationGroup(user, occurredAt, expiresAt);
         ReflectionTestUtils.setField(group, "id", groupId);
 
         Event event = new Event("공연", "설명", "장소", now, now);
