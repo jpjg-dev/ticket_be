@@ -92,7 +92,8 @@ class PaymentStaleQueryIntegrationTest extends PostgresTestContainerSupport {
                 () -> canceling(threshold.minusSeconds(1)),
                 () -> canceling(threshold),
                 () -> canceling(threshold.plusSeconds(1)),
-                () -> approved(threshold.minusSeconds(600))
+                // cancelingAt 이 threshold 이전으로 채워진 비-CANCELING 행: 상태 조건이 없으면 포함돼 PG 취소를 다시 부른다.
+                () -> canceled(threshold.minusSeconds(600))
         );
 
         List<Long> stale = paymentRepository.findStaleCancelingIds(threshold, PageRequest.of(0, 20));
@@ -146,6 +147,13 @@ class PaymentStaleQueryIntegrationTest extends PostgresTestContainerSupport {
         payment.getReservationGroup().confirm();
         payment.startCanceling(cancelingAt);
         entityManager.persist(payment);
+        return payment;
+    }
+
+    private Payment canceled(Instant cancelingAt) {
+        Payment payment = canceling(cancelingAt);
+        payment.cancel(cancelingAt.plusSeconds(1));
+        payment.getReservationGroup().cancel();
         return payment;
     }
 

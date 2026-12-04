@@ -124,6 +124,9 @@ class ReservationExpirationCandidateIntegrationTest extends PostgresTestContaine
         truncate();
         Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> persistUnexpiredFixture());
 
+        // 후보 단계에서 이미 빠진다(expireAll 은 0건 그룹을 skipped 로만 세므로 반환값만으로는 후보 제외를 증명하지 못한다).
+        assertEquals(List.of(), reservationGroupRepository.findExpiredPendingIds(Instant.now(), PageRequest.of(0, 10)));
+
         int expired = reservationExpirationService.expireAll();
         // 후보 쿼리를 통과했다고 가정해도 만료 트랜잭션의 시각 재확인이 막는다.
         int directlyExpired = expirationTransactionService.expireGroup(fixture.blockedGroupId(), "SCHEDULER");

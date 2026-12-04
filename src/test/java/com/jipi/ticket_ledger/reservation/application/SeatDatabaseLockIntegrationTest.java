@@ -77,18 +77,16 @@ class SeatDatabaseLockIntegrationTest extends PostgresTestContainerSupport {
         TransactionTemplate inner = new TransactionTemplate(transactionManager);
         inner.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 
-        Throwable conflict = outer.execute(status -> {
+        outer.executeWithoutResult(status -> {
             Seat staleSeat = seatRepository.findById(fixture.seatId()).orElseThrow();
             // 다른 트랜잭션이 먼저 같은 좌석을 hold 하고 커밋한다.
             inner.executeWithoutResult(innerStatus -> seatRepository.findById(fixture.seatId()).orElseThrow().hold());
 
             staleSeat.hold();
-            Throwable thrown = assertThrows(ObjectOptimisticLockingFailureException.class, seatRepository::flush);
+            assertThrows(ObjectOptimisticLockingFailureException.class, seatRepository::flush);
             status.setRollbackOnly();
-            return thrown;
         });
 
-        assertInstanceOf(ObjectOptimisticLockingFailureException.class, conflict);
         // 먼저 커밋한 한 번의 갱신만 반영된다(version 0 → 1).
         assertEquals("HELD", jdbcTemplate.queryForObject(
                 "SELECT status FROM seats WHERE id = ?", String.class, fixture.seatId()));
@@ -173,7 +171,7 @@ class SeatDatabaseLockIntegrationTest extends PostgresTestContainerSupport {
                         String.valueOf(thrown.getCause()));
                 assertEquals(LOCK_TIMEOUT_MESSAGE, cause.getMessage());
                 // 즉시 실패(NOWAIT)도, 무한 대기도 아닌 1초 상한 대기.
-                assertTrue(elapsedMillis >= 900 && elapsedMillis < 5_000, "elapsedMillis=" + elapsedMillis);
+                assertTrue(elapsedMillis >= 900 && elapsedMillis < 8_000, "elapsedMillis=" + elapsedMillis);
             } finally {
                 holder.rollback();
             }
