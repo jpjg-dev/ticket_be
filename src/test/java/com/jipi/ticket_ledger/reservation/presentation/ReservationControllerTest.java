@@ -2,7 +2,6 @@ package com.jipi.ticket_ledger.reservation.presentation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jipi.ticket_ledger.auth.infrastructure.JwtTokenProvider;
-import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
 import com.jipi.ticket_ledger.global.exception.GlobalExceptionHandler;
 import com.jipi.ticket_ledger.global.security.CsrfOriginFilter;
 import com.jipi.ticket_ledger.reservation.application.ReservationCommandService;
@@ -45,9 +44,6 @@ class ReservationControllerTest {
 
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
-
-    @MockitoBean
-    private JdbcBorrowerRoleContext borrowerRoleContext;
 
     @MockitoBean
     private CsrfOriginFilter csrfOriginFilter;

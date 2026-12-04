@@ -1,6 +1,5 @@
 package com.jipi.ticket_ledger.global.config;
 
-import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
 
 import com.jipi.ticket_ledger.payment.application.outbox.PaymentOutboxRelayScheduler;
 import com.jipi.ticket_ledger.payment.application.outbox.PaymentOutboxRelayService;
@@ -38,7 +37,6 @@ class PaymentEventSchedulerActivationTest {
     @Configuration(proxyBeanMethods = false)
     @Import({
             SchedulingConfiguration.class,
-            JdbcBorrowerRoleContext.class,
             PaymentOutboxRelayScheduler.class,
             PaymentEventMaintenanceScheduler.class
     })

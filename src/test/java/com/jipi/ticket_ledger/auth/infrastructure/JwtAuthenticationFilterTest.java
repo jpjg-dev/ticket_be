@@ -1,6 +1,5 @@
 package com.jipi.ticket_ledger.auth.infrastructure;
 
-import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
 import com.jipi.ticket_ledger.user.domain.User;
 import com.jipi.ticket_ledger.user.domain.UserRepository;
 import com.jipi.ticket_ledger.user.domain.UserRole;
@@ -39,12 +38,6 @@ class JwtAuthenticationFilterTest {
 
     @Mock
     private UserRepository userRepository;
-
-    @Mock
-    private JdbcBorrowerRoleContext borrowerRoleContext;
-
-    @Mock
-    private JdbcBorrowerRoleContext.Scope borrowerRoleScope;
 
     @InjectMocks
     private JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -94,7 +87,6 @@ class JwtAuthenticationFilterTest {
 
         User user = mock(User.class);
         when(jwtTokenProvider.resolveAccessTokenUserId("valid-token")).thenReturn(Optional.of(1L));
-        when(borrowerRoleContext.openPhase(anyString())).thenReturn(borrowerRoleScope);
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
         when(user.getStatus()).thenReturn(UserStatus.ACTIVE);
         when(user.getRole()).thenReturn(UserRole.ROLE_USER);

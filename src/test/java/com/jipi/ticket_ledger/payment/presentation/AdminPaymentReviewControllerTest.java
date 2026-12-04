@@ -3,7 +3,6 @@ package com.jipi.ticket_ledger.payment.presentation;
 import com.jipi.ticket_ledger.auth.infrastructure.JwtAuthenticationFilter;
 import com.jipi.ticket_ledger.auth.infrastructure.JwtTokenProvider;
 import com.jipi.ticket_ledger.global.config.SecurityConfig;
-import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
 import com.jipi.ticket_ledger.global.security.CsrfOriginFilter;
 import com.jipi.ticket_ledger.payment.application.review.PaymentManualResolution;
 import com.jipi.ticket_ledger.payment.application.review.PaymentReviewAdminService;
@@ -58,9 +57,6 @@ class AdminPaymentReviewControllerTest {
 
     @MockitoBean
     private UserRepository userRepository;
-
-    @MockitoBean
-    private JdbcBorrowerRoleContext borrowerRoleContext;
 
     @Test
     void anonymousListIsUnauthorized() throws Exception {
