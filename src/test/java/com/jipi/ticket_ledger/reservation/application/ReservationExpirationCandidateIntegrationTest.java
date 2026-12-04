@@ -6,6 +6,7 @@ import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentReviewReason;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
+import com.jipi.ticket_ledger.reservation.domain.ReservationGroupRepository;
 import com.jipi.ticket_ledger.seat.domain.Seat;
 import com.jipi.ticket_ledger.support.PostgresTestContainerSupport;
 import com.jipi.ticket_ledger.user.domain.User;
@@ -15,12 +16,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -41,6 +44,9 @@ class ReservationExpirationCandidateIntegrationTest extends PostgresTestContaine
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private ReservationGroupRepository reservationGroupRepository;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -86,6 +92,69 @@ class ReservationExpirationCandidateIntegrationTest extends PostgresTestContaine
         assertEquals("EXPIRED", statusOf("reservation_groups", fixture.readyGroupId()));
         assertEquals("AVAILABLE", statusOf("seats", fixture.readySeatId()));
         assertEquals("FAILED", statusOf("payments", fixture.readyPaymentId()));
+    }
+
+    @Test
+    @DisplayName("만료 후보 쿼리는 expiresAt <= 기준시각만 고른다(1초 전·정각 포함, 1초 후 제외)")
+    void candidateQueryUsesExpiresAtBoundary() {
+        truncate();
+        Instant time = Instant.parse("2026-12-04T00:00:00Z");
+        Long[] groupIds = new TransactionTemplate(transactionManager).execute(status -> {
+            User user = new User("expiration-boundary@test.com", "encoded-password", "expiration boundary", time);
+            entityManager.persist(user);
+            Long[] ids = new Long[3];
+            long[] offsets = {-1, 0, 1};
+            for (int index = 0; index < offsets.length; index++) {
+                ReservationGroup group = new ReservationGroup(user, time.minusSeconds(600), time.plusSeconds(offsets[index]));
+                entityManager.persist(group);
+                ids[index] = group.getId();
+            }
+            entityManager.flush();
+            return ids;
+        });
+
+        List<Long> candidates = reservationGroupRepository.findExpiredPendingIds(time, PageRequest.of(0, 10));
+
+        assertEquals(List.of(groupIds[0], groupIds[1]), candidates);
+    }
+
+    @Test
+    @DisplayName("아직 보류 시각이 남은 PENDING 그룹은 expireAll·직접 expireGroup 모두 만료하지 않는다(PENDING·HELD·READY 유지)")
+    void expireAllLeavesUnexpiredPendingGroup() {
+        truncate();
+        Fixture fixture = new TransactionTemplate(transactionManager).execute(status -> persistUnexpiredFixture());
+
+        // 후보 단계에서 이미 빠진다(expireAll 은 0건 그룹을 skipped 로만 세므로 반환값만으로는 후보 제외를 증명하지 못한다).
+        assertEquals(List.of(), reservationGroupRepository.findExpiredPendingIds(Instant.now(), PageRequest.of(0, 10)));
+
+        int expired = reservationExpirationService.expireAll();
+        // 후보 쿼리를 통과했다고 가정해도 만료 트랜잭션의 시각 재확인이 막는다.
+        int directlyExpired = expirationTransactionService.expireGroup(fixture.blockedGroupId(), "SCHEDULER");
+
+        assertEquals(0, expired);
+        assertEquals(0, directlyExpired);
+        assertEquals("PENDING", statusOf("reservation_groups", fixture.blockedGroupId()));
+        assertEquals("PENDING", statusOf("reservations", fixture.blockedReservationId()));
+        assertEquals("HELD", statusOf("seats", fixture.blockedSeatId()));
+        assertEquals("READY", statusOf("payments", fixture.blockedPaymentId()));
+    }
+
+    private Fixture persistUnexpiredFixture() {
+        Instant now = Instant.now();
+        User user = new User("expiration-unexpired@test.com", "encoded-password", "expiration unexpired", now);
+        Event event = new Event("expiration unexpired event", "fixture", "test venue", now.minusSeconds(600), now);
+        Schedule schedule = new Schedule(event, LocalDateTime.now().plusDays(1),
+                LocalDateTime.now().plusDays(1).plusHours(2), now);
+        Seat seat = new Seat(schedule, "UNEXPIRED-1", "VIP", 100_000, now);
+        seat.hold();
+        ReservationGroup group = new ReservationGroup(user, now.minusSeconds(60), now.plusSeconds(600));
+        Reservation reservation = new Reservation(seat, group, now.minusSeconds(60));
+        Payment payment = new Payment(group, 100_000, now.minusSeconds(60), "unexpired-order");
+        for (Object entity : new Object[]{user, event, schedule, seat, group, reservation, payment}) {
+            entityManager.persist(entity);
+        }
+        entityManager.flush();
+        return new Fixture(group.getId(), reservation.getId(), seat.getId(), payment.getId(), null, null, null);
     }
 
     private void truncate() {
