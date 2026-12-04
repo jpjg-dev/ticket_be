@@ -1587,8 +1587,10 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         when(paymentGateway.cancel("pay-key-cancel-status-mismatch", "사용자 요청", "KRW", "cancel:" + fixture.paymentId))
                 .thenReturn(new TossCancelResponse("pay-key-cancel-status-mismatch", "DONE", 110000, "KRW"));
 
-        paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
+        PaymentStatus result = paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
 
+        // 미확정(KEEP_CANCELING)을 "취소 완료"로 응답하지 않는다.
+        assertEquals(PaymentStatus.CANCELING, result);
         assertPaymentHeldCanceling(fixture);
     }
 
@@ -1628,8 +1630,10 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         when(paymentGateway.getPaymentByPaymentKey("pay-key-cancel-timeout"))
                 .thenThrow(new PaymentGatewayException("timeout"));
 
-        paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
+        PaymentStatus result = paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId);
 
+        // 결과를 모르는 CANCEL_UNRESOLVED 도 CANCELING 으로 응답한다.
+        assertEquals(PaymentStatus.CANCELING, result);
         assertPaymentHeldCanceling(fixture);
     }
 
