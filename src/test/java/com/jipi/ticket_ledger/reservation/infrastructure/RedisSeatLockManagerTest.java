@@ -101,7 +101,7 @@ class RedisSeatLockManagerTest {
         when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS))
                 .thenThrow(new RedisConnectionException("redis down"));
 
-        SeatLockInfrastructureException result = assertThrows(
+        assertThrows(
                 SeatLockInfrastructureException.class,
                 () -> seatLockManager.acquire(List.of(10L))
         );
@@ -116,7 +116,7 @@ class RedisSeatLockManagerTest {
                 .thenThrow(new RedisConnectionException("redis down"));
         when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
 
-        SeatLockInfrastructureException result = assertThrows(
+        assertThrows(
                 SeatLockInfrastructureException.class,
                 () -> seatLockManager.acquire(List.of(10L, 20L))
         );
@@ -132,7 +132,7 @@ class RedisSeatLockManagerTest {
                 .thenThrow(new IllegalStateException("wrapped redis failure"));
         when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
 
-        SeatLockInfrastructureException result = assertThrows(
+        assertThrows(
                 SeatLockInfrastructureException.class,
                 () -> seatLockManager.acquire(List.of(10L, 20L))
         );
@@ -149,7 +149,7 @@ class RedisSeatLockManagerTest {
         org.mockito.Mockito.doThrow(new RedisConnectionException("unlock response lost"))
                 .when(seat10Lock).unlock();
 
-        SeatLockInfrastructureException result = assertThrows(
+        assertThrows(
                 SeatLockInfrastructureException.class,
                 () -> seatLockManager.acquire(List.of(10L, 20L))
         );
@@ -216,7 +216,7 @@ class RedisSeatLockManagerTest {
         }).when(seat10Lock).unlock();
 
         try {
-            SeatLockInfrastructureException result = assertThrows(
+            assertThrows(
                     SeatLockInfrastructureException.class,
                     () -> seatLockManager.acquire(List.of(10L, 20L))
             );
@@ -239,7 +239,7 @@ class RedisSeatLockManagerTest {
                 .when(seat10Lock).unlock();
 
         try {
-            SeatLockInfrastructureException result = assertThrows(
+            assertThrows(
                     SeatLockInfrastructureException.class,
                     () -> seatLockManager.acquire(List.of(10L, 20L))
             );

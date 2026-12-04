@@ -11,7 +11,7 @@
 | 영역 | 검증한 문제 |
 | --- | --- |
 | 예약 생성 | 좌석 선점, 다중 좌석 원자성, 예매 오픈 전 차단 |
-| 좌석 동시성 | Redis 선행 락, `Seat.version` 충돌 검출, 제한 DB 비관적 락 fallback |
+| 좌석 동시성 | Redis 선행 락, `Seat.version` 충돌 검출, Redis 장애 시 `503`(DB fallback 없음, #95) |
 | 예약 만료 | `PENDING -> EXPIRED`, `HELD -> AVAILABLE`, `READY -> FAILED`, `CONFIRMING`/`CONFIRM_REVIEW` 그룹 제외 |
 | 결제 승인 | `CONFIRMING` 마커, 중복 결제 방어, 금액 검증, PG 응답 검증, 상태 확정 |
 | 결제 취소 | 승인 결제만 취소, 좌석 복구, 중복 취소 방어 |
@@ -38,7 +38,7 @@
 - [x] Redis 좌석 락은 좌석 ID 순서로 획득하고 역순으로 해제합니다.
 - [x] Redis 보호가 중간에 사라져도 `Seat.version` 충돌로 하나의 트랜잭션만 커밋됩니다.
 - [x] 낙관적 락 충돌은 자동 재시도하지 않고 즉시 좌석 충돌로 반환합니다.
-- [x] 일부 좌석 락 획득 후 Redis 장애가 발생하면 DB fallback 없이 fail-closed 합니다.
+- [x] 일부 좌석 락 획득 후 Redis 장애가 발생하면 얻은 락을 해제하고 fail-closed 합니다.
 
 실패 케이스:
 
@@ -86,7 +86,7 @@
 ### `getEvent()`
 
 - [x] 같은 공연 상세 조회는 캐시되어 DB 조회를 반복하지 않습니다.
-- [x] Redis 회로가 OPEN이면 Redis 호출을 생략하고 제한된 DB fallback 경로를 사용합니다.
+- [x] Redis 회로가 OPEN이면 Redis 호출을 생략하고 인프라 예외로 끝내며, DB로 우회하지 않고 `503` + `Retry-After: 1`로 응답합니다(`RedisSeatLockManagerTest`, `SeatReservationCoordinatorTest`, `ReservationControllerTest`).
 - [x] HALF_OPEN probe 성공 후 Redis 회로가 CLOSED로 복구됩니다.
 - [x] Redis 캐시 읽기·쓰기 회로는 분리되어 한쪽 OPEN이 정상 연산을 차단하지 않습니다.
 
