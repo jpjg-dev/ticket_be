@@ -45,11 +45,11 @@ public class RedisSeatLockManager implements SeatLockManager {
         } catch (SeatLockBusyException exception) {
             throw exception;
         } catch (CallNotPermittedException exception) {
-            throw new SeatLockInfrastructureException(exception, true);
+            throw new SeatLockInfrastructureException(exception);
         } catch (SeatLockInfrastructureException exception) {
             throw exception;
         } catch (RuntimeException exception) {
-            throw new SeatLockInfrastructureException(exception, true);
+            throw new SeatLockInfrastructureException(exception);
         }
     }
 
@@ -77,8 +77,7 @@ public class RedisSeatLockManager implements SeatLockManager {
                     }
                     if (!released) {
                         throw new SeatLockInfrastructureException(
-                                new IllegalStateException("Failed to release partially acquired seat locks."),
-                                false
+                                new IllegalStateException("Failed to release partially acquired seat locks.")
                         );
                     }
                     throw new SeatLockBusyException();
@@ -91,7 +90,6 @@ public class RedisSeatLockManager implements SeatLockManager {
         } catch (SeatLockInfrastructureException exception) {
             throw exception;
         } catch (RuntimeException exception) {
-            boolean fallbackSafe = acquiredLocks.isEmpty();
             // Redisson 동기 호출은 대기 중 인터럽트를 RedisException 으로 바꾸고 플래그를 다시 세운다(CommandAsyncService.get).
             // 플래그가 선 채로는 unlock 도 즉시 실패해 락이 새므로, 잠시 내리고 해제한 뒤 되살린다.
             boolean interrupted = Thread.interrupted();
@@ -99,7 +97,7 @@ public class RedisSeatLockManager implements SeatLockManager {
             if (interrupted) {
                 Thread.currentThread().interrupt();
             }
-            throw new SeatLockInfrastructureException(exception, fallbackSafe);
+            throw new SeatLockInfrastructureException(exception);
         }
     }
 

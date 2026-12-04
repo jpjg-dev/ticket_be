@@ -268,6 +268,3 @@ seat-lock:
   wait-time: ${SEAT_LOCK_WAIT_TIME}
   # Redisson renews this ownership timeout while the holder is alive. This is not the acquisition wait time.
   watchdog-timeout: ${SEAT_LOCK_WATCHDOG_TIMEOUT}
-  fallback-max-concurrent: ${SEAT_LOCK_FALLBACK_MAX_CONCURRENT}
-  fallback-wait-time: ${SEAT_LOCK_FALLBACK_WAIT_TIME}
-  retry-after-seconds: ${SEAT_LOCK_RETRY_AFTER_SECONDS}

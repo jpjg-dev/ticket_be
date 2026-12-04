@@ -1,6 +1,5 @@
 package com.jipi.ticket_ledger.payment.application.recovery;
 
-import com.jipi.ticket_ledger.global.observability.JdbcBorrowerRoleContext;
 import com.jipi.ticket_ledger.payment.infrastructure.Resilience4jPaymentGatewayCircuitState;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
@@ -26,8 +25,7 @@ class PaymentRecoverySchedulerTest {
     @BeforeEach
     void setUpSchedulerProperties() {
         PaymentRecoverySchedulerProperties properties = new PaymentRecoverySchedulerProperties(60_000L, 20, 60_000L);
-        scheduler = new PaymentRecoveryScheduler(paymentRecoveryService, circuitState, properties,
-                new JdbcBorrowerRoleContext(false));
+        scheduler = new PaymentRecoveryScheduler(paymentRecoveryService, circuitState, properties);
     }
 
     @Test

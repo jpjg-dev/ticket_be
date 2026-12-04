@@ -1,6 +1,5 @@
 package com.jipi.ticket_ledger.reservation.infrastructure;
 
-import com.jipi.ticket_ledger.reservation.application.lock.SeatLockFallbackGuard;
 import com.jipi.ticket_ledger.reservation.application.lock.SeatLockPolicyProperties;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
@@ -56,10 +55,5 @@ public class SeatLockConfiguration {
     @Bean
     public CircuitBreaker seatLockRedisCircuitBreaker(CircuitBreakerRegistry circuitBreakerRegistry) {
         return circuitBreakerRegistry.circuitBreaker("seatLockRedis");
-    }
-
-    @Bean
-    public SeatLockFallbackGuard seatLockFallbackGuard(SeatLockPolicyProperties properties) {
-        return new SeatLockFallbackGuard(properties);
     }
 }

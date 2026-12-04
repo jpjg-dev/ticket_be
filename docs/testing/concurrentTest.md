@@ -75,7 +75,6 @@ B 요청: [2, 1]
 | 애플리케이션 | `seatIds.distinct().sorted()` 적용 |
 | 정상 경로 | Redis `RLock`을 좌석 ID 오름차순으로 획득한 뒤 일반 조회 |
 | 최종 방어 | `Seat.version` 조건이 일치한 트랜잭션만 커밋 |
-| Redis 장애 fallback | `order by s.id asc` 기준 `PESSIMISTIC_WRITE` 조회 |
 
 ## 결제·만료 경로 락 순서 점검
 
@@ -85,7 +84,6 @@ B 요청: [2, 1]
 | 경로 | 명시적 락 획득 순서 | 비고 |
 | --- | --- | --- |
 | 좌석 선점 정상 경로 | Redis `Seat(id asc)` | 이후 일반 조회와 `@Version` commit |
-| 좌석 선점 fallback | DB `Seat(id asc)` | Redis 장애 시 제한된 `PESSIMISTIC_WRITE` 조회 |
 | 예약 만료 | `Payment -> ReservationGroup` | 이후 `Reservation`, `Seat` 상태 변경 |
 | 결제 승인 Tx1 | `Payment` | `READY -> CONFIRMING` 마커 저장 |
 | 결제 승인 Tx2 | `Payment` | 이후 `ReservationGroup`, `Reservation`, `Seat` 확정 |
@@ -94,7 +92,7 @@ B 요청: [2, 1]
 | 결제 보정 | `Payment` | 이후 승인 확정 또는 실패/좌석 해제, 취소 확정 |
 
 현재 코드에서 `ReservationGroup -> Payment`처럼 위 순서를 거꾸로 잡는 명시적 비관 락 경로는 확인되지 않았습니다.
-좌석 묶음은 Redis와 DB fallback 모두 `Seat(id asc)` 순서를 유지하고, 부분 획득 실패 시 역순 해제하므로 `Seat 1 -> Seat 2`와 `Seat 2 -> Seat 1`이 서로 기다리는 형태를 방어합니다.
+좌석 묶음은 Redis 락을 `Seat(id asc)` 순서로 획득하고(Redis 장애 시 DB fallback 없이 `503`, #95), 부분 획득 실패 시 역순 해제하므로 `Seat 1 -> Seat 2`와 `Seat 2 -> Seat 1`이 서로 기다리는 형태를 방어합니다.
 또한 예약 만료는 `PENDING` group만 대상으로 하고, 결제 취소 진입은 `APPROVED` payment만 대상으로 하므로 정상 상태 전이에서는 같은 group을 동시에 만료·취소 처리하지 않습니다.
 `CANCELING` 결제는 group이 이미 `CONFIRMED`라 만료 대상에서 자연히 제외됩니다.
 

@@ -40,10 +40,6 @@ WHERE id = ? AND version = ?;
 - **예외가 먼저 나는 순서:** 예약 ID가 IDENTITY라 예약 INSERT는 좌석 UPDATE(버전 검사)보다 먼저 즉시 실행됩니다. 그래서 락을 잃은 경합에서는 낙관적 락 예외보다 이 유니크 위반(`DataIntegrityViolationException`)이 먼저 날 수 있습니다.
 - **변환:** `SeatReservationCoordinator`는 제약 이름이 `uk_reservations_active_seat`인 위반만 `SeatLockBusyException`(409)으로 바꾸고 `warn` 로그를 남깁니다. 안정 상태에서 반복되면 락 유실이나 상태 드리프트 신호입니다. 다른 무결성 위반은 그대로 올립니다.
   - 제약 이름은 Hibernate가 PostgreSQL 오류 메시지에서 추출한 값입니다. 서버 메시지가 영어(`lc_messages` 기본값)라는 전제가 있습니다.
-- **Redis 경로와 DB 락 fallback이 겹칠 때:** 두 경로의 요청이 같은 좌석에서 만나면 서로 막힐 수 있습니다.
-  - Redis 경로는 예약 INSERT로 유니크 항목을 먼저 잡습니다.
-  - fallback 경로는 좌석 `FOR UPDATE`를 먼저 잡습니다.
-  - 그래서 데드락이나 락 타임아웃이 날 수 있습니다. 두 경로 모두 `PessimisticLockingFailureException`을 `SeatLockBusyException`(409)으로 바꿉니다.
 - **검증 테스트:** `ReservationConcurrencyTest`가 두 가지를 확인합니다.
   - 락이 아무것도 막지 않는 상태에서 10개 동시 요청을 보내면 1건만 성공하고 나머지는 좌석 경합으로 끝납니다.
   - 취소된 예약은 막지 않고, 두 번째 활성 예약은 막습니다.
@@ -72,19 +68,21 @@ V7은 비동시 인덱스 생성, `SET NOT NULL`, 컬럼 삭제를 한 트랜잭
 
 - 좌석 ID를 중복 제거하고 오름차순으로 잠급니다.
 - 일부 락 획득에 실패하면 이미 얻은 락을 역순으로 해제합니다.
-- 일부 락의 해제를 확인할 수 없으면 소유권이 불명확하므로 DB fallback을 실행하지 않고 `503`으로 fail-closed 합니다.
+- 일부 락의 해제를 확인할 수 없으면 소유권이 불명확하므로 `503`으로 fail-closed 합니다.
 - 어느 좌석에서든 버전 충돌이 발생하면 같은 DB 트랜잭션의 예약 묶음 전체를 롤백합니다.
 - 락 해제는 현재 스레드가 소유한 락만 수행해 만료 후 새 소유자의 락을 지우지 않습니다.
 
-## Redis 장애 fallback
+## Redis 장애 시 처리
 
-Redis 장애가 첫 좌석 락 획득 전 확인된 경우에만 기존 DB `PESSIMISTIC_WRITE` 경로를 사용합니다. fallback은 fair semaphore로 동시 실행을 제한하고, 허용량을 넘으면 `Retry-After`가 포함된 `503`을 반환합니다.
+**Redis 장애·회로 OPEN·Redisson 단독 부분 장애 시 `503`(`Retry-After`)으로 응답하고, DB fallback은 없습니다. 정합성은 `@Version`과 V7이 지킵니다.**
+
+좌석 락 저장소 오류와 `seatLockRedis` 회로 OPEN은 모두 `SeatLockInfrastructureException`이 되고, `GlobalExceptionHandler`가 `503` + `Retry-After: 1`(코드 `SEAT_LOCK_TEMPORARILY_UNAVAILABLE`)로 바꿉니다.
 
 | 상황 | 처리 |
 | --- | --- |
 | 다른 요청이 Redis 좌석 락 보유 | 즉시 `409` |
-| Redis 장애, 획득한 좌석 락 없음 | 제한된 DB 비관적 락 fallback |
-| Redis 장애, 일부 좌석 락 획득 | fallback 금지, `503` |
+| Redis 장애·회로 OPEN·Redisson 단독 장애 | `503` + `Retry-After` |
+| 일부 좌석 락 획득 후 장애 | 얻은 락을 해제하고 `503` |
 | DB `@Version` 충돌 | 재시도 없이 `409`, 전체 롤백 |
 | commit 후 unlock 실패 | 성공 응답 유지, watchdog 만료로 정리 |
 
@@ -94,8 +92,6 @@ Redis 장애가 첫 좌석 락 획득 전 확인된 경우에만 기존 DB `PESS
 | --- | ---: | --- |
 | 획득 wait time | `0ms` | 이미 다른 사용자가 처리 중인 같은 좌석에서 DB 진입과 순차 재시도를 막습니다. |
 | watchdog timeout | `30s` | Redisson 기본 기준으로 시작하며 실제 트랜잭션 시간을 계측한 뒤 조정합니다. |
-| fallback 동시 실행 | `2` | Redis 장애가 DB connection pool 전체를 소모하지 않게 제한합니다. |
-| fallback 대기 | `100ms` | 보호 용량 초과 요청을 오래 붙잡지 않습니다. |
 
 이 값은 성능·장애 테스트의 시작값입니다. 분산 락 적용 전후의 Hikari pending, DB lock wait, reservation p95, Redis 오류 및 CPU를 같은 조건으로 비교한 뒤 확정합니다.
 
@@ -107,7 +103,18 @@ Redis 장애가 첫 좌석 락 획득 전 확인된 경우에만 기존 DB `PESS
 | `@Version` | TTL 만료·네트워크 분할 시 DB가 최종 충돌을 검출 | 예외 상황에서 한 트랜잭션이 롤백됩니다. |
 | 자동 재시도 없음 | 경합 증폭과 중복 예약 시도를 막음 | 사용자가 좌석 상태를 새로 조회해야 합니다. |
 | 조건부 UPDATE 미채택 | 상태 전이 책임을 `Seat` 도메인에 유지 | 가장 짧은 단일 SQL 경로보다 처리량이 낮을 수 있습니다. |
-| 제한 DB fallback | Redis 장애에도 소량 요청을 처리 | 순서를 이어받지 못하며 허용량 밖 요청은 실패합니다. |
+| DB fallback 없음 (#95) | 코드·설정·테스트 표면 축소, 큐 정책(Redis 장애 시 우회 금지 `503`)과 일치 | 아래 좁은 창에서 예약 요청이 `503`이 됩니다. |
+
+### DB fallback 제거 결정 (#95, 2026-12-04)
+
+예전에는 Redis 장애가 첫 좌석 락 획득 전에 확인되면 제한된 DB 비관적 락(`FOR UPDATE` + `lock_timeout` 1초 + semaphore)으로 우회했습니다. 이 경로는 대부분 도달할 수 없어 제거했습니다.
+
+- **전면 장애에서는 도달 불가:** 예약은 좌석 락보다 먼저 `queueAdmissionService.claimForReservation`을 거칩니다. 큐 모드 조회(Lettuce)가 실패하면 `ENFORCED`로 간주하므로, 토큰이 없으면 `428`, 있으면 claim 실패로 `503`이 되어 좌석 락까지 오지 않습니다.
+- **도달 가능했던 좁은 창(재확인):**
+  - 장애 시작 순간 claim을 통과한 요청이 Redisson에서 실패해 `seatLockRedis` 회로가 OPEN 되고, Redis가 OPEN 유지 시간(10s) 안에 복구되면 OFF 모드 요청이 회로 OPEN에 걸립니다.
+  - Lettuce는 성공하고 Redisson만 실패하는 부분 장애도 같습니다.
+  - 이 경우 이제 `503` + `Retry-After`로 응답합니다.
+- **감수한 이유:** fallback은 가용성 장치이고 돈·좌석 정합성은 바꾸지 않습니다. 최후 방어선(`Seat @Version` + V7 활성 좌석 유니크)은 fallback과 무관하게 유지됩니다. 실사용자가 없는 단일 VM에서 그 창의 `503`은 감수할 만해, 코드를 유지할 이유가 없다고 판단했습니다.
 
 조건부 UPDATE도 정합성을 보장할 수 있지만 `AVAILABLE -> HELD` 조건이 DB 쿼리와 도메인 양쪽에 중복됩니다. 현재는 정상 경합을 Redis가 줄이고, 드문 이탈만 `@Version`으로 검출하는 편이 상태 전이 책임과 맞다고 판단했습니다.
 
@@ -116,3 +123,5 @@ Redis 장애가 첫 좌석 락 획득 전 확인된 경우에만 기존 DB `PESS
 - Redisson 실제 Redis 통합 테스트로 같은 좌석의 즉시 거절과 소유자 해제 후 재획득을 확인합니다.
 - Redis 보호가 사라진 조건에서 PostgreSQL 동시 요청을 실행해 하나의 예약 묶음만 전체 성공하는지 확인합니다.
 - 단위 테스트로 정렬 획득, 역순 해제, 낙관적 충돌 무재시도, 부분 획득 장애 fail-closed를 확인합니다.
+- 좌석 락 인프라 장애는 DB로 우회하지 않고(`SeatReservationCoordinatorTest`), 회로 OPEN이면 Redis를 부르지 않고 인프라 예외가 되며(`RedisSeatLockManagerTest`), 그 예외가 `503` + `Retry-After: 1`이 되는지(`ReservationControllerTest`) 확인합니다.
+- `SeatVersionIntegrationTest`가 유니크 인덱스를 거치지 않는 좌석 갱신 경합에서 `@Version` 충돌을 실제 PostgreSQL로 확인합니다.

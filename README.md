@@ -445,7 +445,7 @@ POST /api/v1/admin/payments/{paymentId}/resolve
 │   ├── presentation     # ReservationController
 │   │   └── dto          # CreateReservationRequest, ReservationResponse
 │   ├── application      # Command/조회 조정, 생성 정책, 만료 트랜잭션, Scheduler
-│   │   └── lock         # SeatLockManager, fallback guard, 락 정책
+│   │   └── lock         # SeatLockManager, 락 정책
 │   ├── domain           # Reservation, ReservationGroup, Status, Repository
 │   └── infrastructure   # Redis 좌석 락, 락 설정
 ├── payment              # 결제 준비 / 승인 / 취소 / 보정
