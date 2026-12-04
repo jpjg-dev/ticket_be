@@ -5,6 +5,7 @@ import com.jipi.ticket_ledger.auth.infrastructure.JwtTokenProvider;
 import com.jipi.ticket_ledger.global.exception.GlobalExceptionHandler;
 import com.jipi.ticket_ledger.global.security.CsrfOriginFilter;
 import com.jipi.ticket_ledger.reservation.application.ReservationCommandService;
+import com.jipi.ticket_ledger.reservation.application.lock.SeatLockInfrastructureException;
 import com.jipi.ticket_ledger.user.domain.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.DisplayName;
@@ -25,6 +26,7 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -88,6 +90,21 @@ class ReservationControllerTest {
                         .content(objectMapper.writeValueAsString(new CreateReservationRequestFixture(5L, null, List.of(999L)))))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("좌석 락 저장소 장애(Redis 장애·회로 OPEN)는 DB 폴백 없이 503 + Retry-After 로 응답한다")
+    void createReservationSeatLockInfrastructureFailureReturnsServiceUnavailable() throws Exception {
+        when(reservationCommandService.createReservation(eq(1L), eq(5L), eq(List.of(10L)), eq(null)))
+                .thenThrow(new SeatLockInfrastructureException(new RuntimeException("redis down")));
+
+        mockMvc.perform(post("/api/v1/reservations")
+                        .with(authenticationPrincipal(1L))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new CreateReservationRequestFixture(5L, null, List.of(10L)))))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(jsonPath("$.code").value("SEAT_LOCK_TEMPORARILY_UNAVAILABLE"));
     }
 
     private record CreateReservationRequestFixture(Long scheduleId, String queueToken, List<Long> seatIds) {

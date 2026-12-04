@@ -7,9 +7,6 @@ import java.time.Duration;
 @ConfigurationProperties("seat-lock")
 public record SeatLockPolicyProperties(
         Duration waitTime,
-        Duration watchdogTimeout,
-        int fallbackMaxConcurrent,
-        Duration fallbackWaitTime,
-        long retryAfterSeconds
+        Duration watchdogTimeout
 ) {
 }

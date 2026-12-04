@@ -49,10 +49,7 @@ class RedisSeatLockIntegrationTest {
 
         SeatLockPolicyProperties properties = new SeatLockPolicyProperties(
                 Duration.ZERO,
-                Duration.ofSeconds(30),
-                2,
-                Duration.ofMillis(100),
-                1
+                Duration.ofSeconds(30)
         );
         seatLockManager = new RedisSeatLockManager(
                 redissonClient,
@@ -102,14 +99,10 @@ class RedisSeatLockIntegrationTest {
     }
 
     @Test
-    void redisOutageBeforeAcquisitionIsFallbackSafeAndRecoveryAllowsNewAcquisition() {
+    void redisOutageBeforeAcquisitionFailsWithInfrastructureErrorAndRecoveryAllowsNewAcquisition() {
         DockerClientFactory.instance().client().pauseContainerCmd(REDIS.getContainerId()).exec();
         try {
-            SeatLockInfrastructureException failure = assertThrows(
-                    SeatLockInfrastructureException.class,
-                    () -> seatLockManager.acquire(List.of(30L))
-            );
-            assertTrue(failure.isFallbackSafe());
+            assertThrows(SeatLockInfrastructureException.class, () -> seatLockManager.acquire(List.of(30L)));
         } finally {
             DockerClientFactory.instance().client().unpauseContainerCmd(REDIS.getContainerId()).exec();
         }

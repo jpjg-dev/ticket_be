@@ -4,6 +4,7 @@ import com.jipi.ticket_ledger.reservation.application.lock.SeatLockBusyException
 import com.jipi.ticket_ledger.reservation.application.lock.SeatLockHandle;
 import com.jipi.ticket_ledger.reservation.application.lock.SeatLockInfrastructureException;
 import com.jipi.ticket_ledger.reservation.application.lock.SeatLockPolicyProperties;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,12 +23,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -48,10 +51,7 @@ class RedisSeatLockManagerTest {
     void setUp() {
         SeatLockPolicyProperties properties = new SeatLockPolicyProperties(
                 Duration.ZERO,
-                Duration.ofSeconds(30),
-                2,
-                Duration.ofMillis(100),
-                1
+                Duration.ofSeconds(30)
         );
         seatLockManager = new RedisSeatLockManager(
                 redissonClient,
@@ -96,7 +96,7 @@ class RedisSeatLockManagerTest {
     }
 
     @Test
-    void allowsDatabaseFallbackWhenRedisFailsBeforeAnyLockWasAcquired() throws InterruptedException {
+    void failsWithInfrastructureErrorWhenRedisFailsBeforeAnyLockWasAcquired() throws InterruptedException {
         when(redissonClient.getLock("ticketledger:lock:seat:10")).thenReturn(seat10Lock);
         when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS))
                 .thenThrow(new RedisConnectionException("redis down"));
@@ -105,8 +105,6 @@ class RedisSeatLockManagerTest {
                 SeatLockInfrastructureException.class,
                 () -> seatLockManager.acquire(List.of(10L))
         );
-
-        assertTrue(result.isFallbackSafe());
     }
 
     @Test
@@ -122,8 +120,6 @@ class RedisSeatLockManagerTest {
                 SeatLockInfrastructureException.class,
                 () -> seatLockManager.acquire(List.of(10L, 20L))
         );
-
-        assertFalse(result.isFallbackSafe());
         verify(seat10Lock).unlock();
     }
 
@@ -140,8 +136,6 @@ class RedisSeatLockManagerTest {
                 SeatLockInfrastructureException.class,
                 () -> seatLockManager.acquire(List.of(10L, 20L))
         );
-
-        assertFalse(result.isFallbackSafe());
         verify(seat10Lock).unlock();
     }
 
@@ -159,8 +153,6 @@ class RedisSeatLockManagerTest {
                 SeatLockInfrastructureException.class,
                 () -> seatLockManager.acquire(List.of(10L, 20L))
         );
-
-        assertFalse(result.isFallbackSafe());
     }
 
     @Test
@@ -228,8 +220,6 @@ class RedisSeatLockManagerTest {
                     SeatLockInfrastructureException.class,
                     () -> seatLockManager.acquire(List.of(10L, 20L))
             );
-
-            assertFalse(result.isFallbackSafe());
             verify(seat10Lock).unlock();
             assertFalse(interruptedDuringUnlock.get());
             assertTrue(Thread.currentThread().isInterrupted());
@@ -253,11 +243,30 @@ class RedisSeatLockManagerTest {
                     SeatLockInfrastructureException.class,
                     () -> seatLockManager.acquire(List.of(10L, 20L))
             );
-
-            assertFalse(result.isFallbackSafe());
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test
+    void failsWithInfrastructureErrorWithoutTouchingRedisWhileCircuitIsOpen() {
+        // 회로 OPEN(최근 Redisson 실패)이면 Redis 를 부르지 않고 인프라 예외로 끝낸다 → 503 + Retry-After.
+        // DB 폴백이 없으므로(#95) 이 예외가 좌석 예약 요청의 최종 응답이 된다.
+        CircuitBreaker openCircuit = CircuitBreaker.ofDefaults("seat-lock-open-test");
+        openCircuit.transitionToForcedOpenState();
+        RedisSeatLockManager manager = new RedisSeatLockManager(
+                redissonClient,
+                openCircuit,
+                new SeatLockPolicyProperties(Duration.ZERO, Duration.ofSeconds(30))
+        );
+
+        SeatLockInfrastructureException result = assertThrows(
+                SeatLockInfrastructureException.class,
+                () -> manager.acquire(List.of(10L))
+        );
+
+        assertInstanceOf(CallNotPermittedException.class, result.getCause());
+        verifyNoInteractions(redissonClient);
     }
 }
