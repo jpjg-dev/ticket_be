@@ -43,7 +43,6 @@ GCP 사용 기간 만료로 운영 배포는 현재 종료된 상태입니다. �
 - 결제되지 않은 선점 좌석은 만료 후 다시 `AVAILABLE`로 복구합니다.
 - 재기동 후 backlog가 한 번에 몰리지 않도록 보정/만료 스케줄러는 한 주기 처리량을 제한하고, 만료 작업은 그룹별 독립 트랜잭션으로 격리합니다.
 - 결제 확정 이벤트는 상태 전이와 같은 트랜잭션에 Outbox 행으로 저장해 감사 로그로 씁니다(Kafka 전달은 #98에서 제거).
-- 감사 Consumer는 Inbox를 이용해 중복 이벤트를 제거하고, malformed 이벤트는 DLT로 격리합니다.
 - 고부하 전체 여정 테스트에서는 완료 결제 `1,000`건, 중복 좌석 `0`, 부분 성공 `0`, 상태 불일치 `0`을 확인했습니다.
 - 마이페이지는 예매 그룹 `100`개 조건에서 N+1과 반복 조회 비용을 줄였습니다.
 
@@ -59,7 +58,7 @@ GCP 사용 기간 만료로 운영 배포는 현재 종료된 상태입니다. �
 
 ### 운영 / 배포 구조
 
-운영 서버는 단일 GCP Compute Engine VM에서 Docker Compose로 애플리케이션 스택과 관측 스택을 운영합니다. nginx, frontend, backend, PostgreSQL, Redis, Kafka는 `ticket-network`에서 통신하고, Prometheus는 `ticket-network`와 `monitoring-network`를 연결해 backend와 Redis Exporter의 지표를 수집합니다. 외부 진입점은 nginx `80/443`으로 제한하며 Grafana는 VM loopback에만 연결하고 SSH 터널로 접근합니다.
+운영 서버는 단일 GCP Compute Engine VM에서 Docker Compose로 애플리케이션 스택과 관측 스택을 운영합니다. nginx, frontend, backend, PostgreSQL, Redis는 `ticket-network`에서 통신하고, Prometheus는 `ticket-network`와 `monitoring-network`를 연결해 backend와 Redis Exporter의 지표를 수집합니다. 외부 진입점은 nginx `80/443`으로 제한하며 Grafana는 VM loopback에만 연결하고 SSH 터널로 접근합니다.
 
 ![TicketLedger 운영 전체 아키텍처](docs/assets/images/backend-system-architecture-dark-clean-public-ports-only.png)
 
@@ -182,9 +181,8 @@ GCP 사용 기간 만료로 운영 배포는 현재 종료된 상태입니다. �
 | Tomcat | thread pool 사용량 |
 | DB pool | Hikari active, idle, pending, max connection |
 | 결제 도메인 | 회색지대 backlog, 보정 결과 분포, PG 호출 실패(아래 회색지대 지표) |
-| 결제 이벤트 | Outbox backlog·활성 lease·발행/재처리 결과, Audit Consumer 처리 결과, Inbox 보존 상태와 retention 실행 결과 |
 | 외부 의존성 | Redis 캐시 읽기·쓰기와 PG 승인·조회·취소 Circuit Breaker 상태·호출 결과 |
-| 예약 대기열 | 대기 인원, 입장 처리량, SSE 관측 대기시간, 입장 토큰 결과, 활성 SSE 연결 수, 자동 전환 판단, 설정 입장률, 최대 backlog 소진 예상 시간 |
+| 예약 대기열 | 대기 인원, 입장 처리량, SSE 관측 대기시간, 입장 토큰 결과, 활성 SSE 연결 수, 설정 입장률, 최대 backlog 소진 예상 시간 |
 
 메트릭 endpoint는 인증 없이 Prometheus가 scrape할 수 있습니다. 운영에서는 backend host port를 publish하지 않고 `expose`만 사용하며, nginx가 `/actuator` 경로를 차단하므로 외부에서는 접근할 수 없습니다. scrape는 내부 network에서만 수행합니다.
 
@@ -212,15 +210,6 @@ GCP 사용 기간 만료로 운영 배포는 현재 종료된 상태입니다. �
 | `payment_gray_zone_backlog` | `status` | 스케줄러 한 주기 기준 `CONFIRMING`/`CANCELING` 잔존 건수와 수동 확인 대기(`confirm_review`/`cancel_review`) 건수. 수동 확인 알림 기준 |
 | `payment_gray_zone_oldest_age_seconds` | `status` | 가장 오래 머문 `CONFIRMING`/`CANCELING` 결제의 체류 시간(초). 장기 체류 알림 기준 |
 | `reservation_expiration_group_total` | `trigger`, `outcome` | 예약 그룹 만료 처리 결과(`expired`, `skipped`, `failed`) |
-
-결제 이벤트 파이프라인은 다음 지표로 추적합니다.
-
-| 지표 | 의미 |
-| --- | --- |
-| `payment_outbox_backlog`, `payment_outbox_oldest_pending_age_seconds` | `PENDING`/`HOLD_MANUAL` 적체와 가장 오래된 대기 시간 |
-| `payment_audit_consume_total`, `payment_audit_record_total` | Audit Consumer 처리·중복·DLT 결과와 감사 기록 결과 |
-| `payment_audit_inbox_records`, `payment_audit_inbox_oldest_age_seconds` | Inbox 보존 레코드 수와 가장 오래된 레코드의 나이 |
-| `payment_event_retention_deleted_total`, `payment_event_retention_last_success_timestamp_seconds` | Outbox/Inbox 정리 건수와 마지막 정상 완료 시각 |
 
 ## 주요 설계 판단
 
@@ -411,15 +400,6 @@ GET  /api/v1/payments/{paymentId}/status
 보정 스케줄러는 오래된 `CONFIRMING`/`CANCELING` 결제를 한 주기에 함께 조회하고, PG 상태를 기준으로 각각 승인 확정·실패/환불, 취소 확정으로 정리합니다.
 
 ### 운영 관리
-
-```text
-POST /api/v1/admin/payment-outbox/events/{eventId}/requeue
--> ROLE_ADMIN 검증
--> HOLD_MANUAL 이벤트를 PENDING으로 재진입
--> 관리자 ID·사유·시각을 같은 트랜잭션으로 감사 기록
-```
-
-자동 재시도 한도를 넘긴 Outbox 이벤트만 수동 재처리할 수 있습니다. 재처리 요청 자체도 감사 대상이므로 상태 변경과 운영자 이력을 원자적으로 저장합니다.
 
 ```text
 GET  /api/v1/admin/payments/reviews

@@ -1,6 +1,6 @@
 # Kafka Outbox 회귀·장애 테스트
 
-> 과거 기록입니다. Kafka Relay·Audit Consumer는 #98에서 제거했습니다. 이 문서는 도입 당시 측정을 보존합니다.
+> 과거 기록 — 해당 구조는 제거됨: Kafka Relay·Audit Consumer는 #98, 캐시·커넥션 진단 계측(`ticketledger.cache.diagnostic`)은 #95에서 제거했습니다. 본문 수치는 도입 당시 측정 그대로 보존합니다.
 
 ## 목적
 
