@@ -100,5 +100,42 @@ class JwtAuthenticationFilterTest {
         assertTrue(authentication.getAuthorities().stream()
                 .anyMatch(authority -> authority.getAuthority().equals("ROLE_USER")));
     }
-}
 
+    // #93 S4: 토큰은 유효해도 사용자가 휴면·탈퇴·삭제면 인증을 세우지 않고(이전 인증도 지우고) 체인은 그대로 진행한다.
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0}")
+    @org.junit.jupiter.params.provider.EnumSource(value = UserStatus.class, names = {"DORMANT", "WITHDRAWN"})
+    @DisplayName("휴면·탈퇴 사용자의 유효 토큰은 인증하지 않고 체인을 진행한다")
+    void doFilter_inactiveUser_doesNotAuthenticate(UserStatus status) throws ServletException, IOException {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setCookies(new jakarta.servlet.http.Cookie(AuthCookieNames.ACCESS_TOKEN, "valid-token"));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain filterChain = new MockFilterChain();
+        User user = mock(User.class);
+        SecurityContextHolder.getContext().setAuthentication(mock(Authentication.class));
+        when(jwtTokenProvider.resolveAccessTokenUserId("valid-token")).thenReturn(Optional.of(1L));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(user.getStatus()).thenReturn(status);
+
+        jwtAuthenticationFilter.doFilter(request, response, filterChain);
+
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        assertNotNull(filterChain.getRequest());
+    }
+
+    @Test
+    @DisplayName("삭제된 사용자의 유효 토큰은 인증하지 않고 체인을 진행한다")
+    void doFilter_deletedUser_doesNotAuthenticate() throws ServletException, IOException {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setCookies(new jakarta.servlet.http.Cookie(AuthCookieNames.ACCESS_TOKEN, "valid-token"));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain filterChain = new MockFilterChain();
+        SecurityContextHolder.getContext().setAuthentication(mock(Authentication.class));
+        when(jwtTokenProvider.resolveAccessTokenUserId("valid-token")).thenReturn(Optional.of(1L));
+        when(userRepository.findById(1L)).thenReturn(Optional.empty());
+
+        jwtAuthenticationFilter.doFilter(request, response, filterChain);
+
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        assertNotNull(filterChain.getRequest());
+    }
+}
