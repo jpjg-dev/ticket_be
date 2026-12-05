@@ -49,18 +49,22 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             from Payment p
             where p.status = com.jipi.ticket_ledger.payment.domain.PaymentStatus.CONFIRMING
               and p.confirmingAt <= :threshold
+              and p.id > :afterId
             order by p.id asc
             """)
-    List<Long> findStaleConfirmingIds(@Param("threshold") Instant threshold, Pageable pageable);
+    List<Long> findStaleConfirmingIds(@Param("threshold") Instant threshold, @Param("afterId") long afterId,
+                                      Pageable pageable);
 
     @Query("""
             select p.id
             from Payment p
             where p.status = com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELING
               and p.cancelingAt <= :threshold
+              and p.id > :afterId
             order by p.id asc
             """)
-    List<Long> findStaleCancelingIds(@Param("threshold") Instant threshold, Pageable pageable);
+    List<Long> findStaleCancelingIds(@Param("threshold") Instant threshold, @Param("afterId") long afterId,
+                                     Pageable pageable);
 
     // 관리자 수동 확인 목록용. 회색지대 진입 시각(승인 확인=confirming_at, 취소 확인=canceling_at) 오름차순, 동률은 id.
     // 두 컬럼이 모두 timestamptz 라 CASE 로 섞어 정렬해도 DB 세션 타임존과 무관하게 Instant 순서가 유지된다.

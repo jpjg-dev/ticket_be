@@ -20,9 +20,11 @@ public class PaymentRecoveryScheduler {
     private final PaymentGatewayCircuitState paymentGatewayCircuitState;
     private final PaymentRecoverySchedulerProperties properties;
 
-    // Spring 기본 TaskScheduler 는 1스레드라 @Scheduled 를 쪼개도 직렬이므로, 한 주기에서 confirm → cancel 배치를
-    // 순차 실행하고 backlog gauge 를 갱신한다. 설정 노브(payment.recovery-scheduler.*)는 두 배치가 공유한다.
-    @Scheduled(fixedDelayString = "${payment.recovery-scheduler.fixed-delay-ms}")
+    // 전용 단일 스레드 스케줄러에서 한 주기에 confirm → cancel 배치를 순차 실행하고 backlog gauge 를 갱신한다(#89).
+    // PG 호출이 건당 최대 read-timeout 만큼 걸리므로 기본 스케줄러를 쓰면 대기열 입장·예약 만료가 밀린다.
+    // 설정 노브(payment.recovery-scheduler.*)는 두 배치가 공유한다.
+    @Scheduled(fixedDelayString = "${payment.recovery-scheduler.fixed-delay-ms}",
+            scheduler = PaymentRecoverySchedulingConfiguration.TASK_SCHEDULER)
     public void recoverGrayZonePayments() {
         Duration grace = Duration.ofMillis(properties.graceMs());
         // 배치·게이지를 서로 독립 실행한다. per-item 격리는 배치 내부에 있지만, 후보 조회 같은 루프 밖 실패가
