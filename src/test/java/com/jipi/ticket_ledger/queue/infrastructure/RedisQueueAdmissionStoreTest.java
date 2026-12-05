@@ -250,6 +250,52 @@ class RedisQueueAdmissionStoreTest extends RedisTestContainerSupport {
         }
     }
 
+    @Test
+    @DisplayName("Q1: 한 번 승격하면 등록 순서대로 정확히 batchSize 명만 입장하고, 다음 사람은 대기 1번이 된다")
+    void promotionAdmitsExactlyBatchSizeInFifoOrder() {
+        int batchSize = properties.batchSize();
+        java.util.List<String> tokens = new java.util.ArrayList<>();
+        for (long userId = 1; userId <= batchSize + 1; userId++) {
+            tokens.add(queueAdmissionStore.register(userId, SCHEDULE_ID));
+        }
+
+        assertEquals(batchSize, queueAdmissionStore.admitNextForActiveSchedules());
+
+        for (int index = 0; index < batchSize; index++) {
+            assertEquals(com.jipi.ticket_ledger.queue.domain.QueueAdmissionStatus.ADMITTED,
+                    queueAdmissionStore.getStatus((long) index + 1, SCHEDULE_ID, tokens.get(index)).status(),
+                    "앞에서 " + (index + 1) + "번째 등록자는 입장해야 한다");
+        }
+        var last = queueAdmissionStore.getStatus((long) batchSize + 1, SCHEDULE_ID, tokens.get(batchSize));
+        assertEquals(com.jipi.ticket_ledger.queue.domain.QueueAdmissionStatus.WAITING, last.status());
+        assertEquals(1L, last.position());
+    }
+
+    @Test
+    @DisplayName("Q2: claim 키에는 claim-ttl 이하의 만료가 걸린다(없으면 실패한 예약 뒤 영구 ALREADY_CLAIMED)")
+    void claimKeyExpiresWithinClaimTtl() {
+        String token = queueAdmissionStore.register(USER_ID, SCHEDULE_ID);
+        queueAdmissionStore.admitNextForActiveSchedules();
+
+        assertEquals(QueueAdmissionClaimResult.CLAIMED, queueAdmissionStore.claim(USER_ID, SCHEDULE_ID, token));
+
+        Long ttlMillis = redisTemplate.getExpire("ticketledger:queue:claimed:" + token, TimeUnit.MILLISECONDS);
+        assertTrue(ttlMillis != null && ttlMillis > 0 && ttlMillis <= properties.claimTtl().toMillis(),
+                "claim TTL=" + ttlMillis);
+    }
+
+    @Test
+    @DisplayName("Q3: 다른 사용자가 남의 대기 토큰으로 취소하면 거부되고 원래 대기는 그대로 남는다")
+    void cancelRejectsOtherUsersToken() {
+        String token = queueAdmissionStore.register(USER_ID, SCHEDULE_ID);
+
+        assertEquals(false, queueAdmissionStore.cancel(USER_ID + 1, SCHEDULE_ID, token));
+
+        assertEquals(1L, queueAdmissionStore.countWaiting(SCHEDULE_ID));
+        assertEquals(com.jipi.ticket_ledger.queue.domain.QueueAdmissionStatus.WAITING,
+                queueAdmissionStore.getStatus(USER_ID, SCHEDULE_ID, token).status());
+    }
+
     private void awaitRedisAvailable() {
         long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
         RuntimeException lastFailure = null;
