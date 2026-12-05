@@ -141,12 +141,6 @@ cache:
     detail:
       ttl: 5m
     policy:
-      max-concurrent-database-loads: 2
-      refresh-wait-timeout: 300ms
-      refresh-retry-interval: 20ms
-      refresh-lock-ttl: 2s
-      retry-after-seconds: 1
-      ttl-jitter-ratio: 0.1
       schedule-boundary-safety-margin: 1s
   seat:
     layout:

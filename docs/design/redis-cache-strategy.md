@@ -77,17 +77,17 @@ TTL은 기존 YAML 값을 그대로 사용합니다.
 | `event:list` | `cache.event.list.ttl` |
 | `event:detail` | `cache.event.detail.ttl` |
 
-기본 TTL에는 `+-10%` jitter를 적용하고, 가장 가까운 회차 시작 시각을 넘지 않도록 실제 만료 시각을 제한합니다.
+가장 가까운 회차 시작 시각을 넘지 않도록 실제 만료 시각을 제한합니다(TTL jitter는 #99에서 제거).
 
 ## 캐시 Redis 장애 정책
 
-> **상태: 적용 완료.** 장애 격리, Circuit Breaker, key별 단일 로더, 제한된 DB fallback, TTL jitter와 회차 경계 TTL을 반영했습니다.
+> **상태: #99로 축소(2026-12-06).** 읽기/쓰기 회로 분리, Redis 장애 시 DB 조회 전환, 회차 경계 TTL은 유지합니다. 분산 refresh 락·follower 폴링·DB 동시 로드 세마포어·TTL jitter는 걷어내고, 같은 키 동시 miss는 프로세스 내 single-flight로 묶습니다.
 
 ### 목표
 
 캐시 Redis 장애가 백엔드와 PostgreSQL 장애로 전파되지 않게 합니다.
 
-Redis가 중단되어도 일부 공연 조회는 DB fallback으로 처리하되, 모든 요청을 DB로 통과시키지 않습니다. 개별 조회 요청의 성공률을 일부 양보하더라도 예약·결제와 DB 전체를 보호하는 것을 우선합니다.
+Redis가 중단되면 공연 조회는 DB에서 바로 읽어 정상 응답합니다(503 없음). 키가 `event:list` 1개와 공연·회차 수십 개뿐이라 DB 부하가 작고, 같은 키 동시 miss는 프로세스 내 single-flight로 DB 조회를 1회로 묶습니다.
 
 ### 단일 Redis 운영 정책
 
@@ -97,7 +97,7 @@ Redis가 중단되어도 일부 공연 조회는 DB fallback으로 처리하되,
 | --- | --- | --- |
 | 유실 허용 | DB에서 재생성 가능 | 순서·입장 권한의 임의 유실 불허 |
 | TTL | 목록·상세 TTL 필수 | 업무 유효기간과 공연 종료 기준으로 정리 |
-| 장애 처리 | 읽기는 제한된 DB fallback, 쓰기는 저장 생략 | 신규 등록·입장 처리를 차단하는 fail-closed |
+| 장애 처리 | 읽기는 DB 조회로 전환, 쓰기는 저장 생략 | 신규 등록·입장 처리를 차단하는 fail-closed |
 | 영속성 | 같은 인스턴스이므로 AOF에 함께 기록 | AOF `everysec`로 재시작 복구 |
 
 Redis 컨테이너 메모리는 `512MB`, dataset의 `maxmemory`는 `256MB`로 시작합니다. `maxmemory`를 프로세스 한도와 동일하게 잡지 않고 key 메타데이터, client/AOF buffer, allocator 단편화와 AOF rewrite를 위한 여유를 남깁니다.
@@ -108,25 +108,15 @@ AOF는 `appendfsync everysec`로 설정하고 `/data`를 Docker volume에 연결
 
 단일 인스턴스는 운영 구성이 단순한 대신 cache와 상태가 메모리·장애 지점을 공유합니다. 캐시가 상태 쓰기를 압박하거나 역할별 확장·복구 기준이 달라지는 시점에 물리 인스턴스 분리를 다시 검토합니다.
 
-### 제한된 DB fallback
+### Redis 장애 시 DB 조회 전환과 single-flight (#99)
 
-Redis 연결 실패를 단순히 무시하면 같은 순간의 모든 요청이 DB로 전달될 수 있습니다. 따라서 fallback은 다음 두 단계로 제한합니다.
+- Redis 읽기 실패(읽기 회로 OPEN 포함)면 캐시를 건너뛰고 DB에서 바로 읽습니다. 동시 로드 상한이 없으므로 `503`을 만들지 않습니다.
+- Redis가 정상이고 miss면 같은 키의 첫 요청만 DB를 읽고, 같은 프로세스의 다른 요청은 그 결과를 기다립니다(`ConcurrentHashMap` + `CompletableFuture`). 로더가 끝나거나 실패하면 진행 중 표시를 지워 다음 요청이 다시 시도합니다.
+- 단일 인스턴스 전제입니다. 인스턴스가 늘면 같은 키의 DB 로드가 인스턴스 수만큼 생길 수 있습니다.
 
-| 제한 | 초기값 | 목적 |
-| --- | ---: | --- |
-| 동일 cache key의 DB 로더 | `1` | 같은 목록·상세의 중복 DB 조회 방지 |
-| 인스턴스당 전체 fallback | `2` | Hikari pool `10` 중 대부분을 예약·결제 경로에 보존 |
-| 캐시 재생성 대기 | 최대 `300ms` | 짧은 재생성은 기다리되 요청 스레드 장기 점유 방지 |
-| 재생성 락 TTL | `2s` | 로더 장애 시 영구 대기 방지 |
-| 제한 초과 | `503` + `Retry-After: 1` | DB로 무제한 전달하지 않고 재시도 유도 |
+#### 예전 구조와 걷어낸 이유
 
-Redis가 정상이고 cache miss가 발생하면 동일 key의 요청 하나만 DB를 조회하고 나머지는 캐시 재생성을 기다립니다. Redis 자체가 중단되어 분산 제어를 사용할 수 없으면 애플리케이션 로컬 세마포어로 인스턴스당 최대 `2`개의 DB fallback만 허용합니다.
-
-백엔드 인스턴스가 여러 개라면 Redis 장애 시 전체 fallback 상한은 `인스턴스 수 x 인스턴스당 허용량`이 됩니다. 따라서 인스턴스 확장 시 이 값을 다시 계산합니다.
-
-초기값 `2`, `300ms`, `2s`는 최적값이 아니라 서버 보호를 위한 시작점입니다. 장애 주입 테스트에서 DB CPU, Hikari pending connection, fallback 성공률과 `503` 비율을 측정한 뒤 조정합니다.
-
-거부 원인은 `ticketledger_event_cache_rejections_total{reason}`으로 구분합니다. `refresh_timeout`은 동일 key의 재생성 대기 초과, `database_capacity`는 DB 로드 permit 부족, `interrupted`는 재생성 대기 중 스레드 인터럽트입니다. 기존 `ticketledger_event_cache_requests_total{outcome="rejected"}` 집계도 유지하며, 이전에 누락되던 인터럽트 거부도 집계합니다. 응답은 기존과 동일한 503이므로 오류 코드만으로 Redis 장애라고 판단하지 않습니다. reason 값은 코드에 고정된 세 가지이며 cache key나 사용자 ID를 태그에 넣지 않습니다.
+예전에는 분산 refresh 락(Redis SET-if-absent + Lua 해제, TTL 2초), follower 20ms 폴링과 300ms 초과 시 `503`, Redis 장애 시 DB 동시 로드 세마포어 2(셋째 동시 요청부터 `503`), TTL `±10%` jitter를 두었습니다. 키가 수십 개뿐인 단일 인스턴스에서는 stampede·동시 만료 위험이 작은데, 이 장치들은 오히려 장애 시 `503`을 만드는 쪽으로 작동했습니다.
 
 ### 캐시 재생성 시간 관측
 
@@ -143,27 +133,20 @@ Redis가 정상이고 cache miss가 발생하면 동일 key의 요청 하나만 
 
 ### Redis Circuit Breaker
 
-Redis cache get은 `eventRedisCacheRead`, put과 refresh lock은 `eventRedisCacheWrite` 회로로 분리합니다. 각 회로는 최근 `10`회 중 최소 `5`회가 수집된 뒤 실패율이 `50%` 이상이면 `10초` 동안 OPEN하고, HALF_OPEN에서는 `1`회만 복구 여부를 확인합니다.
+Redis cache get은 `eventRedisCacheRead`, put은 `eventRedisCacheWrite` 회로로 분리합니다. 각 회로는 최근 `10`회 중 최소 `5`회가 수집된 뒤 실패율이 `50%` 이상이면 `10초` 동안 OPEN하고, HALF_OPEN에서는 `1`회만 복구 여부를 확인합니다.
 
 Redis 연결 수립과 명령 응답 대기는 성격이 다르므로 `spring.data.redis.connect-timeout`과 `spring.data.redis.timeout`을 분리합니다. 연결 timeout은 네트워크 단절 시 회로에 실패를 빠르게 전달하고, read timeout은 연결된 Redis 명령 응답의 최대 대기 시간을 제한합니다.
 
-읽기 회로 OPEN은 즉시 `EventCacheAccessException`으로 변환되어 제한 DB fallback 정책으로 전달됩니다. 쓰기 회로 OPEN은 캐시 저장이나 refresh lock만 차단하며 정상적인 기존 cache 조회까지 막지 않습니다. Circuit Breaker는 DB fallback 상한을 대신하지 않습니다. 회로는 반복 timeout을 줄이고, 세마포어와 key별 단일 로더는 Redis가 없을 때 DB로 전달되는 요청 수를 제한합니다.
+읽기 회로 OPEN은 즉시 `EventCacheAccessException`으로 변환되어 DB 조회로 전환됩니다. 쓰기 회로 OPEN은 캐시 저장만 차단하며 정상적인 기존 cache 조회까지 막지 않습니다. 회로는 Redis 장애 중 반복 timeout을 줄이는 역할입니다.
 
-### TTL 만료 동시성 제어
+### 회차 경계 TTL
 
-여러 cache key가 같은 시점에 만료되는 현상을 줄이기 위해 TTL에 `+-10%` jitter를 적용합니다.
-
-```text
-공연 목록 60초 -> 54~66초
-공연 상세 5분 -> 270~330초
-```
-
-동일 key가 만료된 경우 jitter만으로 중복 조회를 막을 수 없으므로, 해당 key의 DB 로더는 하나만 허용합니다. 로더가 실패하거나 중단되면 락 TTL이 지난 뒤 다음 요청이 다시 시도합니다. 실패 응답과 `null`은 캐시하지 않습니다.
+실패 응답과 `null`은 캐시하지 않습니다.
 
 공연 응답은 현재 시각을 기준으로 시작하지 않은 회차만 포함하므로, 캐시 TTL이 가장 가까운 회차 시작 시각을 넘어가면 시작된 회차가 남을 수 있습니다. 실제 TTL은 다음 두 값 중 작은 값으로 계산합니다.
 
 ```text
-effective TTL = min(기본 TTL + jitter, 가장 가까운 회차 시작까지 남은 시간)
+effective TTL = min(기본 TTL, 가장 가까운 회차 시작까지 남은 시간 - 안전 여유 1초)
 ```
 
 회차 시작 경계에는 짧은 안전 여유를 두고 만료합니다. 캐시 적중률 일부를 양보하더라도 유효한 회차만 반환하는 정책을 우선합니다.
@@ -176,10 +159,10 @@ effective TTL = min(기본 TTL + jitter, 가장 가까운 회차 시작까지 �
 EventQueryService
 |-- EventCache            # 캐시 조회·저장 계약
 |-- EventDatabaseReader   # 읽기 전용 DB 조회
-`-- CacheAsideLoader      # 단일 로더와 제한된 DB fallback 제어
+`-- CacheAsideLoader      # single-flight 로더와 Redis 장애 시 DB 전환
 ```
 
-애플리케이션 계층은 `EventCache` 계약에 의존하고 Redis 연결·직렬화 구현은 infrastructure에 둡니다. 연결 설정, 공연 cache value 설정, 읽기·쓰기 회로와 fallback 제한을 대기열·좌석 락의 fail-closed 정책과 분리해, 같은 Redis 인스턴스를 사용해도 장애 대응이 섞이지 않게 합니다.
+애플리케이션 계층은 `EventCache` 계약에 의존하고 Redis 연결·직렬화 구현은 infrastructure에 둡니다. 연결 설정, 공연 cache value 설정, 읽기·쓰기 회로를 대기열·좌석 락의 fail-closed 정책과 분리해, 같은 Redis 인스턴스를 사용해도 장애 대응이 섞이지 않게 합니다.
 
 ### 트레이드오프
 
@@ -189,10 +172,9 @@ EventQueryService
 | `noeviction` | 중요한 상태 key의 임의 제거 방지 | 메모리 한도에서 신규 cache·상태 쓰기 실패 | 조용한 상태 유실보다 명시적 실패를 우선해 채택 |
 | AOF `everysec` | 재시작 후 상태 복구 | 디스크 I/O와 최근 약 1초 내외 유실 가능성 | 성능과 복구 가능성의 균형으로 채택 |
 | 읽기·쓰기 회로 분리 | 쓰기 장애 중 기존 읽기 유지 | 회로와 지표 수 증가 | 복구 행동이 다른 연산의 장애 전파를 막기 위해 채택 |
-| TTL jitter | 여러 key의 동시 만료 분산 | 만료 시각과 테스트가 비결정적 | 부하 분산을 위해 채택 |
-| key별 단일 로더 | 같은 데이터의 중복 DB 조회 방지 | 대기와 락 만료 정책 필요 | stampede 방지를 위해 채택 |
-| fallback 최대 `2` | DB와 예약·결제 경로 보호 | DB가 여유 있어도 일부 조회는 `503` | 전체 서비스 보호를 우선해 채택 |
-| 최대 `300ms` 대기 | 빠른 재생성은 정상 응답으로 흡수 | 요청 스레드가 잠시 점유됨 | 장기 대기보다 짧은 제한 대기 채택 |
+| 프로세스 내 single-flight | 같은 키의 중복 DB 조회 방지, Redis 락·폴링 없음 | 인스턴스가 늘면 인스턴스별로 1회씩 로드 | 단일 인스턴스 전제로 채택(#99) |
+| Redis 장애 시 DB 직접 조회 | 장애 중에도 공연 조회 정상 응답 | DB 동시 로드 상한 없음 | 키 수가 적어 부하가 작으므로 채택(#99) |
+| 분산 refresh 락·세마포어·jitter | (과거) 다중 인스턴스 stampede·동시 만료 대비 | 장애 시 `503`, 대기 스레드 점유, 비결정적 테스트 | #99에서 제거 |
 | 회차 경계 동적 TTL | 시작된 회차의 cache 잔존 방지 | 경계 시점 cache hit 감소 | 데이터 유효성을 우선해 채택 |
 
 ## 검증 결과

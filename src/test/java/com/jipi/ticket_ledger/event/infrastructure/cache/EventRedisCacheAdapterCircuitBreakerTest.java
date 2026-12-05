@@ -9,7 +9,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
-import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.time.Duration;
 import java.util.List;
@@ -110,8 +109,7 @@ class EventRedisCacheAdapterCircuitBreakerTest {
 
     private EventRedisCacheAdapter adapter(CacheManager cacheManager, CircuitBreaker readCircuitBreaker,
                                            CircuitBreaker writeCircuitBreaker) {
-        return new EventRedisCacheAdapter(cacheManager, mock(StringRedisTemplate.class),
-                readCircuitBreaker, writeCircuitBreaker);
+        return new EventRedisCacheAdapter(cacheManager, readCircuitBreaker, writeCircuitBreaker);
     }
 
     private CircuitBreaker circuitBreaker(String name) {
