@@ -106,15 +106,6 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse("FORBIDDEN", e.getMessage()));
     }
 
-    @ExceptionHandler(CacheTemporarilyUnavailableException.class)
-    public ResponseEntity<ErrorResponse> handleCacheTemporarilyUnavailable(CacheTemporarilyUnavailableException e) {
-        log.warn("event={} code=CACHE_TEMPORARILY_UNAVAILABLE status=503 retryAfter={}",
-                LogEvents.API_ERROR, e.getRetryAfterSeconds());
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .header(HttpHeaders.RETRY_AFTER, Long.toString(e.getRetryAfterSeconds()))
-                .body(new ErrorResponse("CACHE_TEMPORARILY_UNAVAILABLE", e.getMessage()));
-    }
-
     @ExceptionHandler(PaymentGatewayTemporarilyUnavailableException.class)
     public ResponseEntity<ErrorResponse> handlePaymentGatewayTemporarilyUnavailable(
             PaymentGatewayTemporarilyUnavailableException e

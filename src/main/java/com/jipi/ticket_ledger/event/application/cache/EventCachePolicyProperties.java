@@ -6,12 +6,7 @@ import java.time.Duration;
 
 @ConfigurationProperties("cache.event.policy")
 public record EventCachePolicyProperties(
-        int maxConcurrentDatabaseLoads,
-        Duration refreshWaitTimeout,
-        Duration refreshRetryInterval,
-        Duration refreshLockTtl,
-        long retryAfterSeconds,
-        double ttlJitterRatio,
+        // 회차 시작 직전에 캐시가 만료되도록 TTL 을 줄이는 여유(지난 회차 노출 방지).
         Duration scheduleBoundarySafetyMargin
 ) {
 }

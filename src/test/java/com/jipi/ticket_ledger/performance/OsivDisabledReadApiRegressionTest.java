@@ -105,7 +105,6 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
 
         when(eventCache.findEventList()).thenReturn(Optional.empty());
         when(eventCache.findEventDetail(anyLong())).thenReturn(Optional.empty());
-        when(eventCache.tryAcquireRefreshLock(anyString(), anyString(), any())).thenReturn(true);
     }
 
     @Test

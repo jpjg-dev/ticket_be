@@ -31,11 +31,6 @@ public class EventCacheMetrics {
         increment("database_load");
     }
 
-    public void rejected(String reason) {
-        increment("rejected");
-        meterRegistry.counter("ticketledger.event.cache.rejections", "reason", reason).increment();
-    }
-
     public void refreshPhase(String phase, long startedAtNanos) {
         meterRegistry.timer("ticketledger.event.cache.refresh.duration", "phase", phase)
                 .record(System.nanoTime() - startedAtNanos, TimeUnit.NANOSECONDS);
