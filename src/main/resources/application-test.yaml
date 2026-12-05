@@ -98,10 +98,6 @@ security:
       - https://ticketledger.dev
 
 cache:
-  featureflag:
-    queue:
-      mode:
-        ttl: 5s
   event:
     list:
       ttl: 60s

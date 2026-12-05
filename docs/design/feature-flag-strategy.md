@@ -33,18 +33,19 @@
 
 ## 저장과 조회
 
-- PostgreSQL을 영속 원본으로 사용합니다.
-- 런타임 조회는 Redis의 `ticketledger:feature-flag:queue-mode`를 사용합니다.
-- 캐시 값은 `version:mode` 스냅샷이며 TTL은 5초입니다.
-- 캐시 미스일 때 DB를 조회하고 Redis Lua CAS로 더 최신 버전을 덮어쓰지 않도록 합니다.
-- Redis 조회 또는 갱신이 실패하면 런타임 모드는 `ENFORCED`로 닫습니다. 대기열 상태를 확인할 수 없는 요청이 예약 경계를 우회하지 못하게 하고, Redis 접근 실패는 `503`으로 재시도하도록 합니다.
+- PostgreSQL을 영속 원본으로 사용하고, 런타임 조회도 `queue_feature_flags`(1행)를 PK로 직접 읽습니다(#96).
+- 모드 조회는 Redis와 무관합니다. Redis가 중단돼도 `OFF` 모드는 대기열 검사 없이 진행하고(좌석 락 단계에서 `503` + `Retry-After`), `ENFORCED` 모드는 대기열 저장소 접근 실패가 `503`이 됩니다.
+
+### Redis 모드 캐시를 걷어낸 이유 (#96, 2026-12-06)
+
+예전에는 1행 값을 읽으려고 Redis 캐시(TTL 5초) + 버전 CAS Lua + 읽기/쓰기 회로 2개를 두고, Redis 조회 실패 시 런타임 모드를 `ENFORCED`로 닫았습니다. 그 결과 Redis 장애 시 운영자가 `OFF`로 둔 상태에서도 예매 전체가 막혔습니다. 단일 인스턴스에서 PK 1행 조회는 요청당 비용이 작고, 관리자 변경이 즉시 반영되며 캐시 정합성 문제가 사라지므로 DB 직접 조회로 바꿨습니다.
 
 ## 변경 정합성
 
 - 관리자 변경 요청은 현재 `version`을 `expectedVersion`으로 보냅니다.
 - `UPDATE ... WHERE id = 1 AND version = :expectedVersion` 조건부 업데이트의 영향 행 수로 충돌을 판정해, 오래된 관리자 화면의 덮어쓰기를 `409 Conflict`로 거부합니다.
 - 단일 운영 설정값의 원자적 교체가 목적이므로 일반 엔티티 변경 감지용 `@Version`보다 명시적인 DB CAS를 선택했습니다.
-- DB 커밋 후 Redis를 갱신합니다. Redis 갱신 실패 시 읽기 회로를 열어 stale 모드 대신 `ENFORCED`를 사용하고, 캐시 TTL로 잔존 시간을 제한합니다.
+- 캐시가 없으므로 커밋 직후 다음 요청부터 새 모드가 적용됩니다.
 
 ## 보안 경계
 
@@ -87,7 +88,8 @@
 
 | 상황 | 정책 | 검증 결과 |
 | --- | --- | --- |
-| Redis 중단 | 대기열을 우회하지 않고 `503 Service Unavailable`과 `Retry-After: 1`을 반환합니다. | 실제 Redis 중단 상태에서 `3/3` 요청이 정책대로 거부됐습니다. |
+| Redis 중단 (`ENFORCED`) | 대기열을 우회하지 않고 `503 Service Unavailable`과 `Retry-After: 1`을 반환합니다. | 실제 Redis 중단 상태에서 `3/3` 요청이 정책대로 거부됐습니다. |
+| Redis 중단 (`OFF`) | 모드는 DB에서 읽으므로 대기열 검사 없이 진행하고, 좌석 락 단계에서 `503` + `Retry-After`를 반환합니다(#96). | `FeatureFlagServiceTest`, `QueueAdmissionServiceTest.offModeClaimSkipsQueueStore...` |
 | SSE 단절 | 연결 작업을 취소하고 같은 토큰으로 다시 연결할 수 있게 합니다. | 연결 자원 회수 후 동일 토큰 재연결에서 `ADMITTED`까지 이어지는 것을 확인했습니다. |
 | 입장 토큰 만료·중복 사용 | 소유자, 입장 허용 상태, claim 여부를 Lua로 원자 검증해 예약 생성을 거부합니다. | 만료 상태와 중복 claim을 각각 거부했습니다. |
 | 애플리케이션 재기동 | 대기 순번은 애플리케이션 메모리가 아니라 Redis ZSET을 원본으로 사용합니다. | store 인스턴스를 재생성한 뒤에도 기존 backlog 조회를 확인했습니다. |
