@@ -65,7 +65,7 @@ class PaymentStaleQueryIntegrationTest extends PostgresTestContainerSupport {
                 () -> approved(threshold.minusSeconds(600))
         );
 
-        List<Long> stale = paymentRepository.findStaleConfirmingIds(threshold, PageRequest.of(0, 20));
+        List<Long> stale = paymentRepository.findStaleConfirmingIds(threshold, 0L, PageRequest.of(0, 20));
 
         assertEquals(List.of(ids.get(0), ids.get(1)), stale);
     }
@@ -96,7 +96,7 @@ class PaymentStaleQueryIntegrationTest extends PostgresTestContainerSupport {
                 () -> canceled(threshold.minusSeconds(600))
         );
 
-        List<Long> stale = paymentRepository.findStaleCancelingIds(threshold, PageRequest.of(0, 20));
+        List<Long> stale = paymentRepository.findStaleCancelingIds(threshold, 0L, PageRequest.of(0, 20));
 
         assertEquals(List.of(ids.get(0), ids.get(1)), stale);
     }
@@ -113,6 +113,26 @@ class PaymentStaleQueryIntegrationTest extends PostgresTestContainerSupport {
         List<Long> stale = paymentRecoveryService.findStaleCancelingPaymentIds(GRACE, 20);
 
         assertEquals(List.of(ids.get(0)), stale);
+    }
+
+    @Test
+    @DisplayName("#89: afterId 보다 큰 id 만 이어서 읽는다(CONFIRMING·CANCELING)")
+    void staleQueriesResumeAfterCursor() {
+        Instant threshold = Instant.parse("2026-12-04T00:00:00Z");
+        List<Long> confirming = persist(
+                () -> confirming(threshold.minusSeconds(3)),
+                () -> confirming(threshold.minusSeconds(2)),
+                () -> confirming(threshold.minusSeconds(1))
+        );
+        List<Long> canceling = persist(
+                () -> canceling(threshold.minusSeconds(3)),
+                () -> canceling(threshold.minusSeconds(2))
+        );
+
+        assertEquals(List.of(confirming.get(1), confirming.get(2)),
+                paymentRepository.findStaleConfirmingIds(threshold, confirming.get(0), PageRequest.of(0, 20)));
+        assertEquals(List.of(canceling.get(1)),
+                paymentRepository.findStaleCancelingIds(threshold, canceling.get(0), PageRequest.of(0, 20)));
     }
 
     @SafeVarargs

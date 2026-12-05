@@ -118,7 +118,7 @@ class PaymentRecoverySchedulerPropertiesTest {
 
         schedulerContextRunner.run(context -> {
             assertThat(context).hasNotFailed();
-            TaskScheduler taskScheduler = context.getBean(TaskScheduler.class);
+            TaskScheduler taskScheduler = context.getBean(PaymentRecoverySchedulingConfiguration.TASK_SCHEDULER, TaskScheduler.class);
             verify(taskScheduler).scheduleWithFixedDelay(any(Runnable.class), any(Instant.class), eq(Duration.ofMillis(60_000L)));
         });
     }
@@ -164,7 +164,8 @@ class PaymentRecoverySchedulerPropertiesTest {
             return mock(PaymentGatewayCircuitState.class);
         }
 
-        @Bean(name = "taskScheduler")
+        // 보정은 전용 스케줄러 이름으로 등록된다(#89).
+        @Bean(name = PaymentRecoverySchedulingConfiguration.TASK_SCHEDULER)
         TaskScheduler taskScheduler() {
             TaskScheduler taskScheduler = mock(TaskScheduler.class);
             ScheduledFuture<?> future = mock(ScheduledFuture.class);

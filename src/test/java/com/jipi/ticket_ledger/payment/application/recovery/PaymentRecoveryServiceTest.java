@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -171,31 +172,31 @@ class PaymentRecoveryServiceTest {
     @Test
     @DisplayName("배치 대상: CONFIRMING 은 now - grace 이전 진입분만, 배치 크기만큼 첫 페이지로 조회한다")
     void staleConfirmingQueryUsesNowMinusGraceAndBatchSize() {
-        when(paymentRepository.findStaleConfirmingIds(NOW.minus(Duration.ofMinutes(10)), PageRequest.of(0, 20)))
+        when(paymentRepository.findStaleConfirmingIds(NOW.minus(Duration.ofMinutes(10)), 0L, PageRequest.of(0, 20)))
                 .thenReturn(List.of(1L, 2L));
 
         List<Long> ids = service.findStaleConfirmingPaymentIds(Duration.ofMinutes(10), 20);
 
         assertEquals(List.of(1L, 2L), ids);
-        verify(paymentRepository).findStaleConfirmingIds(NOW.minus(Duration.ofMinutes(10)), PageRequest.of(0, 20));
+        verify(paymentRepository).findStaleConfirmingIds(NOW.minus(Duration.ofMinutes(10)), 0L, PageRequest.of(0, 20));
     }
 
     @Test
     @DisplayName("배치 대상: CANCELING 은 now - grace 이전 진입분만, 배치 크기만큼 첫 페이지로 조회한다")
     void staleCancelingQueryUsesNowMinusGraceAndBatchSize() {
-        when(paymentRepository.findStaleCancelingIds(NOW.minus(Duration.ofMinutes(10)), PageRequest.of(0, 20)))
+        when(paymentRepository.findStaleCancelingIds(NOW.minus(Duration.ofMinutes(10)), 0L, PageRequest.of(0, 20)))
                 .thenReturn(List.of(3L));
 
         List<Long> ids = service.findStaleCancelingPaymentIds(Duration.ofMinutes(10), 20);
 
         assertEquals(List.of(3L), ids);
-        verify(paymentRepository).findStaleCancelingIds(NOW.minus(Duration.ofMinutes(10)), PageRequest.of(0, 20));
+        verify(paymentRepository).findStaleCancelingIds(NOW.minus(Duration.ofMinutes(10)), 0L, PageRequest.of(0, 20));
     }
 
     @Test
     @DisplayName("배치: recover 중 조회가 RestClientException → LOOKUP_UNRESOLVED 로 실패 집계, 배치 중단 없음")
     void batchLookupFailsCountsFailed() {
-        when(paymentRepository.findStaleConfirmingIds(any(), any())).thenReturn(List.of(PAYMENT_ID));
+        when(paymentRepository.findStaleConfirmingIds(any(), anyLong(), any())).thenReturn(List.of(PAYMENT_ID));
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(true));
         when(paymentGateway.getPaymentByOrderId("order-1")).thenThrow(new PaymentGatewayException("timeout"));
 
@@ -208,7 +209,7 @@ class PaymentRecoveryServiceTest {
     @Test
     @DisplayName("배치: recover 가 예상 못 한 예외를 던지면 배치가 격리하고 배치 예외 카운터를 올린다")
     void batchIsolatesUnexpectedException() {
-        when(paymentRepository.findStaleConfirmingIds(any(), any())).thenReturn(List.of(PAYMENT_ID));
+        when(paymentRepository.findStaleConfirmingIds(any(), anyLong(), any())).thenReturn(List.of(PAYMENT_ID));
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenThrow(new RuntimeException("boom"));
 
         int recovered = service.reconcileStaleConfirmingPayments(Duration.ZERO, 20);
@@ -220,7 +221,7 @@ class PaymentRecoveryServiceTest {
     @Test
     @DisplayName("cancel 배치: recoverCanceling 위임 + per-item 예외격리(한 건 throw 해도 나머지 진행 + failed 카운터)")
     void cancelBatchDelegatesAndIsolatesFailure() {
-        when(paymentRepository.findStaleCancelingIds(any(), any())).thenReturn(List.of(1L, 2L));
+        when(paymentRepository.findStaleCancelingIds(any(), anyLong(), any())).thenReturn(List.of(1L, 2L));
         when(paymentCancelService.recoverCanceling(1L)).thenThrow(new RuntimeException("boom"));
         when(paymentCancelService.recoverCanceling(2L)).thenReturn(CancelOutcome.CANCELED);
 
@@ -235,7 +236,7 @@ class PaymentRecoveryServiceTest {
     @Test
     @DisplayName("배치 중 lookup breaker가 OPEN으로 바뀌면 남은 결제는 호출하지 않는다")
     void batchStopsRemainingPaymentsWhenLookupCircuitOpens() {
-        when(paymentRepository.findStaleConfirmingIds(any(), any())).thenReturn(List.of(1L, 2L, 3L));
+        when(paymentRepository.findStaleConfirmingIds(any(), anyLong(), any())).thenReturn(List.of(1L, 2L, 3L));
         when(paymentGatewayCircuitState.isLookupCircuitOpen()).thenReturn(false, true);
         when(transactionService.loadRecoverySnapshot(1L)).thenThrow(new RuntimeException("opens circuit"));
 
@@ -344,5 +345,58 @@ class PaymentRecoveryServiceTest {
     private ReservationGroup newGroup() {
         User user = new User("user@test.com", "password", "name", LocalDateTime.now());
         return new ReservationGroup(user, NOW, NOW.plusSeconds(300));
+    }
+
+    // #89: 처리 안 되는 장기 미결이 batchSize 이상 쌓여도 그 뒤 결제가 다음 주기에 보정 대상이 된다.
+    private static List<Long> ids(long fromInclusive, long toInclusive) {
+        return java.util.stream.LongStream.rangeClosed(fromInclusive, toInclusive).boxed().toList();
+    }
+
+    @Test
+    @DisplayName("#89 CONFIRMING: 앞 20건이 계속 미결이어도 21번째 건을 다음 주기에 보정하고, 끝까지 돌면 처음부터 다시 읽는다")
+    void staleConfirmingBatchAdvancesPastStuckHead() {
+        when(paymentRepository.findStaleConfirmingIds(any(), eq(0L), any())).thenReturn(ids(1, 20));
+        when(paymentRepository.findStaleConfirmingIds(any(), eq(20L), any())).thenReturn(List.of(21L));
+
+        service.reconcileStaleConfirmingPayments(Duration.ZERO, 20);
+        verify(transactionService, never()).loadRecoverySnapshot(21L);
+
+        service.reconcileStaleConfirmingPayments(Duration.ZERO, 20);
+        verify(transactionService).loadRecoverySnapshot(21L);
+
+        service.reconcileStaleConfirmingPayments(Duration.ZERO, 20);
+        verify(paymentRepository, org.mockito.Mockito.times(2)).findStaleConfirmingIds(any(), eq(0L), any());
+        verify(paymentRepository, org.mockito.Mockito.times(1)).findStaleConfirmingIds(any(), eq(20L), any());
+    }
+
+    @Test
+    @DisplayName("#89 CANCELING: 앞 20건이 계속 미결이어도 21번째 건을 다음 주기에 보정하고, 끝까지 돌면 처음부터 다시 읽는다")
+    void staleCancelingBatchAdvancesPastStuckHead() {
+        when(paymentRepository.findStaleCancelingIds(any(), eq(0L), any())).thenReturn(ids(1, 20));
+        when(paymentRepository.findStaleCancelingIds(any(), eq(20L), any())).thenReturn(List.of(21L));
+        when(paymentCancelService.recoverCanceling(any())).thenReturn(CancelOutcome.KEEP_CANCELING);
+
+        service.reconcileStaleCancelingPayments(Duration.ZERO, 20);
+        verify(paymentCancelService, never()).recoverCanceling(21L);
+
+        service.reconcileStaleCancelingPayments(Duration.ZERO, 20);
+        verify(paymentCancelService).recoverCanceling(21L);
+
+        service.reconcileStaleCancelingPayments(Duration.ZERO, 20);
+        verify(paymentRepository, org.mockito.Mockito.times(2)).findStaleCancelingIds(any(), eq(0L), any());
+        verify(paymentRepository, org.mockito.Mockito.times(1)).findStaleCancelingIds(any(), eq(20L), any());
+    }
+
+    @Test
+    @DisplayName("#89 커서는 CONFIRMING 과 CANCELING 이 따로 움직인다")
+    void cursorsAreIndependentPerStatus() {
+        when(paymentRepository.findStaleConfirmingIds(any(), eq(0L), any())).thenReturn(ids(1, 20));
+        when(paymentRepository.findStaleCancelingIds(any(), eq(0L), any())).thenReturn(List.of(5L));
+        when(paymentCancelService.recoverCanceling(any())).thenReturn(CancelOutcome.KEEP_CANCELING);
+
+        service.reconcileStaleConfirmingPayments(Duration.ZERO, 20);
+        service.reconcileStaleCancelingPayments(Duration.ZERO, 20);
+
+        verify(paymentRepository).findStaleCancelingIds(any(), eq(0L), any());
     }
 }

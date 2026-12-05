@@ -20,6 +20,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongFunction;
 import java.util.Optional;
 import java.util.function.Predicate;
 
@@ -37,6 +39,12 @@ public class PaymentRecoveryService {
     private final PaymentCancelService paymentCancelService;
     private final PaymentRecoveryMetrics paymentRecoveryMetrics;
     private final Clock clock;
+
+    // #89: 매 주기 앞 batchSize 건만 읽으면 PG 에서 계속 미결인 건이 batchSize 이상 쌓일 때 그 뒤 결제가 영원히 대상에
+    // 들지 못한다. 직전 배치의 마지막 id 다음부터 이어 읽고(id > cursor), 배치가 batchSize 보다 적게 차면(끝까지 돎)
+    // 다음 주기는 처음부터 읽는다. 단일 인스턴스 전제의 프로세스 메모리 커서다(재기동하면 처음부터, 다중 인스턴스는 #38).
+    private final AtomicLong confirmingCursor = new AtomicLong();
+    private final AtomicLong cancelingCursor = new AtomicLong();
 
     /**
      * CONFIRMING 회색지대 보정 1회. 배치·동기 경로가 공유한다.
@@ -130,18 +138,22 @@ public class PaymentRecoveryService {
 
     @Transactional(readOnly = true)
     public List<Long> findStaleConfirmingPaymentIds(Duration grace, int batchSize) {
-        return paymentRepository.findStaleConfirmingIds(
-                clock.instant().minus(grace),
-                PageRequest.of(0, batchSize)
-        );
+        Instant threshold = clock.instant().minus(grace);
+        return nextBatch(confirmingCursor, batchSize,
+                afterId -> paymentRepository.findStaleConfirmingIds(threshold, afterId, PageRequest.of(0, batchSize)));
     }
 
     @Transactional(readOnly = true)
     public List<Long> findStaleCancelingPaymentIds(Duration grace, int batchSize) {
-        return paymentRepository.findStaleCancelingIds(
-                clock.instant().minus(grace),
-                PageRequest.of(0, batchSize)
-        );
+        Instant threshold = clock.instant().minus(grace);
+        return nextBatch(cancelingCursor, batchSize,
+                afterId -> paymentRepository.findStaleCancelingIds(threshold, afterId, PageRequest.of(0, batchSize)));
+    }
+
+    private static List<Long> nextBatch(AtomicLong cursor, int batchSize, LongFunction<List<Long>> query) {
+        List<Long> ids = query.apply(cursor.get());
+        cursor.set(ids.size() < batchSize ? 0L : ids.getLast());
+        return ids;
     }
 
     public int reconcileStaleConfirmingPayments(Duration grace, int batchSize) {
