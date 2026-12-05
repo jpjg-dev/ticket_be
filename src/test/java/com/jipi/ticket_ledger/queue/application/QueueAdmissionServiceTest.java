@@ -134,6 +134,28 @@ class QueueAdmissionServiceTest {
     }
 
     @Test
+    void offModeClaimSkipsQueueStoreSoRedisOutageDoesNotBlockReservation() {
+        // #96: 모드는 DB 에서 읽으므로 Redis 장애와 무관하다. OFF 면 대기열 저장소(Redis)를 아예 부르지 않는다.
+        when(featureFlagService.getQueueModeForRuntime()).thenReturn(QueueMode.OFF);
+
+        QueueAdmissionPermit permit = queueAdmissionService.claimForReservation(1L, 10L, null);
+
+        assertEquals(false, permit.enforced());
+        org.mockito.Mockito.verifyNoInteractions(queueAdmissionStore);
+    }
+
+    @Test
+    void enforcedModeClaimConvertsRedisTimeoutToServiceUnavailable() {
+        when(featureFlagService.getQueueModeForRuntime()).thenReturn(QueueMode.ENFORCED);
+        when(queueAdmissionStore.claim(1L, 10L, "token")).thenThrow(new QueryTimeoutException("redis timeout"));
+
+        assertThrows(
+                QueueTemporarilyUnavailableException.class,
+                () -> queueAdmissionService.claimForReservation(1L, 10L, "token")
+        );
+    }
+
+    @Test
     void enforcedModeConvertsRedisTimeoutToServiceUnavailable() {
         when(featureFlagService.getQueueModeForRuntime()).thenReturn(QueueMode.ENFORCED);
         when(queueAdmissionStore.register(1L, 10L)).thenThrow(new QueryTimeoutException("redis timeout"));

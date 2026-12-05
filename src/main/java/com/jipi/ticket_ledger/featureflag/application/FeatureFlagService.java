@@ -7,7 +7,6 @@ import com.jipi.ticket_ledger.featureflag.domain.QueueModeSnapshot;
 import com.jipi.ticket_ledger.global.log.LogEvents;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,8 +18,6 @@ import java.time.Clock;
 public class FeatureFlagService {
 
     private final QueueFeatureFlagRepository queueFeatureFlagRepository;
-    private final QueueModeCache queueModeCache;
-    private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     @Transactional(readOnly = true)
@@ -29,18 +26,12 @@ public class FeatureFlagService {
     }
 
     /**
-     * Queue admission checks must never rely on a DB fallback while Redis is unavailable.
+     * 요청 경로의 큐 모드. 1행 테이블을 PK 로 직접 읽는다(#96). Redis 와 무관하므로 Redis 장애 시에도
+     * OFF 모드는 대기열 검사 없이 진행하고(좌석 락 단계에서 503), ENFORCED 모드는 대기열 저장소 장애가 503 이 된다.
      */
+    @Transactional(readOnly = true)
     public QueueMode getQueueModeForRuntime() {
-        try {
-            return queueModeCache.findQueueMode()
-                    .orElseGet(this::loadCurrentQueueModeAndWarmCache)
-                    .queueMode();
-        } catch (QueueModeCacheAccessException exception) {
-            log.warn("event={} flag=queueMode fallback=ENFORCED reason=redis_access_failure",
-                    LogEvents.FEATURE_FLAG_QUEUE_MODE_RUNTIME_FALLBACK_ENFORCED);
-            return QueueMode.ENFORCED;
-        }
+        return getQueueFeatureFlag().getQueueMode();
     }
 
     @Transactional
@@ -56,16 +47,9 @@ public class FeatureFlagService {
         }
 
         QueueModeSnapshot current = getQueueFeatureFlag().snapshot();
-        eventPublisher.publishEvent(new QueueModeChangedEvent(current));
+        log.info("event={} flag=queueMode newMode={} version={}",
+                LogEvents.FEATURE_FLAG_QUEUE_MODE_CHANGED, current.queueMode(), current.version());
         return current;
-    }
-
-    private QueueModeSnapshot loadCurrentQueueModeAndWarmCache() {
-        QueueModeSnapshot databaseSnapshot = getCurrentQueueMode();
-        if (queueModeCache.putIfNewer(databaseSnapshot)) {
-            return databaseSnapshot;
-        }
-        return queueModeCache.findQueueMode().orElseThrow(QueueModeCacheAccessException::new);
     }
 
     private QueueFeatureFlag getQueueFeatureFlag() {
