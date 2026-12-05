@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -73,18 +74,34 @@ class DomainCheckConstraintMigrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("스키마: 결제 감사 테이블 payment_id 는 payments 를 참조하고, admin_user_id 와 requeue_audit.event_id 에는 FK 가 없다")
+    @DisplayName("스키마: 수동 종결 감사 payment_id 는 payments 를 참조하고, admin_user_id 에는 FK 가 없다")
     void auditForeignKeys() {
         assertTrue(constraintDefinition("fk_payment_manual_resolution_audit_payment").contains("REFERENCES payments(id)"));
-        assertTrue(constraintDefinition("fk_payment_outbox_requeue_audit_payment").contains("REFERENCES payments(id)"));
         Integer otherForeignKeys = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)
                   FROM pg_constraint c
                   JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
                  WHERE c.contype = 'f'
-                   AND c.conrelid::regclass::text IN ('payment_manual_resolution_audit', 'payment_outbox_requeue_audit')
-                   AND a.attname IN ('admin_user_id', 'event_id')""", Integer.class);
+                   AND c.conrelid::regclass::text = 'payment_manual_resolution_audit'
+                   AND a.attname = 'admin_user_id'""", Integer.class);
         assertEquals(0, otherForeignKeys);
+    }
+
+    @Test
+    @DisplayName("스키마(V12, #98): Kafka 감사 테이블은 없고, outbox 는 감사 로그 컬럼만 남는다(relay 컬럼 제거)")
+    void kafkaAuditTablesAndRelayColumnsAreDropped() {
+        List<String> droppedTables = jdbcTemplate.queryForList("""
+                SELECT table_name FROM information_schema.tables
+                 WHERE table_schema = 'public'
+                   AND table_name IN ('payment_event_inbox', 'payment_event_audit', 'payment_outbox_requeue_audit')""",
+                String.class);
+        List<String> outboxColumns = jdbcTemplate.queryForList("""
+                SELECT column_name FROM information_schema.columns
+                 WHERE table_schema = 'public' AND table_name = 'payment_outbox_events'""", String.class);
+
+        assertEquals(List.of(), droppedTables);
+        assertEquals(Set.of("id", "event_id", "payment_id", "event_type", "event_version", "payload", "payload_hash",
+                "occurred_at", "created_at"), Set.copyOf(outboxColumns));
     }
 
     @Test

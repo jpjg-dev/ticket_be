@@ -17,9 +17,6 @@ spring:
   flyway:
     enabled: true
 
-  kafka:
-    bootstrap-servers: 127.0.0.1:9092
-
 app:
   scheduling:
     enabled: false
@@ -55,40 +52,6 @@ payment:
     grace-ms: 60000
     fixed-delay-ms: 60000
     batch-size: 20
-  outbox:
-    relay:
-      enabled: false
-      fixed-delay: 1s
-      batch-size: 20
-      lease-duration: 30s
-      send-timeout: 10s
-      retry-initial-delay: 5s
-      retry-max-delay: 5m
-      unknown-max-attempts: 10
-      topic: ticketledger-payment-events
-      partitions: 3
-      retention: 7d
-  audit:
-    consumer:
-      enabled: false
-      topic: ticketledger-payment-events
-      group-id: ticketledger-payment-audit-v1
-      concurrency: 1
-      max-poll-records: 20
-      idle-between-polls: 0ms
-      database-retry-delay: 5s
-      unknown-retry-delay: 1s
-      unknown-max-attempts: 3
-      max-payload-bytes: 65536
-      dlt-topic: ticketledger-payment-audit-dlt
-      topic-partitions: 3
-  event-maintenance:
-    enabled: false
-    fixed-delay: 1h
-    batch-size: 500
-    outbox-published-retention: 14d
-    inbox-retention: 90d
-    dlt-retention: 30d
 
 security:
   csrf-origin:

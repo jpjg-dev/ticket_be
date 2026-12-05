@@ -5,7 +5,7 @@ TicketLedger 백엔드는 **인기 공연 오픈 시점의 예약·결제 정합
 > **버전 범위**
 > 이력서에 기재한 구현은 Redis 도입 전 버전 [`0f34a1a`](https://github.com/jpjg-dev/ticket_be/tree/0f34a1a63baaea0b8fe1af502f965db141bc55ad) 기준입니다.
 > (Caffeine 공연 캐시, 좌석 행 잠금, 예매 그룹 원자성, PG 호출 전후 트랜잭션 분리와 결제 보정, 매진 시 좌석 목록 조회 생략)
-> 현재 `dev`에는 이후 확장(Redis 공유 캐시·대기열, Kafka Outbox/Inbox)이 포함되어 있습니다.
+> 현재 `dev`에는 이후 확장(Redis 공유 캐시·대기열, 결제 Outbox 감사 로그)이 포함되어 있습니다. Kafka 감사 파이프라인은 도입 후 #98에서 걷어냈습니다.
 
 ## 바로가기
 
@@ -42,7 +42,7 @@ GCP 사용 기간 만료로 운영 배포는 현재 종료된 상태입니다. �
 - Redis 캐시는 읽기·쓰기, 외부 PG는 승인·조회·취소별 Circuit Breaker를 두어 서로 다른 연산의 장애가 전파되지 않게 했고 자동 Retry는 사용하지 않습니다.
 - 결제되지 않은 선점 좌석은 만료 후 다시 `AVAILABLE`로 복구합니다.
 - 재기동 후 backlog가 한 번에 몰리지 않도록 보정/만료 스케줄러는 한 주기 처리량을 제한하고, 만료 작업은 그룹별 독립 트랜잭션으로 격리합니다.
-- 결제 확정 이벤트는 Transactional Outbox에 함께 저장하고, paymentId별 순서를 유지하는 Polling Relay가 Kafka로 전달합니다.
+- 결제 확정 이벤트는 상태 전이와 같은 트랜잭션에 Outbox 행으로 저장해 감사 로그로 씁니다(Kafka 전달은 #98에서 제거).
 - 감사 Consumer는 Inbox를 이용해 중복 이벤트를 제거하고, malformed 이벤트는 DLT로 격리합니다.
 - 고부하 전체 여정 테스트에서는 완료 결제 `1,000`건, 중복 좌석 `0`, 부분 성공 `0`, 상태 불일치 `0`을 확인했습니다.
 - 마이페이지는 예매 그룹 `100`개 조건에서 N+1과 반복 조회 비용을 줄였습니다.
@@ -63,7 +63,7 @@ GCP 사용 기간 만료로 운영 배포는 현재 종료된 상태입니다. �
 
 ![TicketLedger 운영 전체 아키텍처](docs/assets/images/backend-system-architecture-dark-clean-public-ports-only.png)
 
-이미지는 사용자 요청과 배포의 핵심 경로를 표시합니다. Redis 캐시·대기열, Kafka Outbox 전달과 Prometheus/Grafana 관측 경로를 포함한 현재 구성은 [운영 전체 아키텍처 문서](docs/architecture/system-architecture.md)에 정리했습니다.
+이미지는 사용자 요청과 배포의 핵심 경로를 표시합니다. Redis 캐시·대기열과 Prometheus/Grafana 관측 경로를 포함한 현재 구성은 [운영 전체 아키텍처 문서](docs/architecture/system-architecture.md)에 정리했습니다.
 
 ### 요청 흐름
 
@@ -218,7 +218,6 @@ GCP 사용 기간 만료로 운영 배포는 현재 종료된 상태입니다. �
 | 지표 | 의미 |
 | --- | --- |
 | `payment_outbox_backlog`, `payment_outbox_oldest_pending_age_seconds` | `PENDING`/`HOLD_MANUAL` 적체와 가장 오래된 대기 시간 |
-| `payment_outbox_publish_total`, `payment_outbox_requeue_total` | Kafka 발행과 관리자 수동 재처리 결과 |
 | `payment_audit_consume_total`, `payment_audit_record_total` | Audit Consumer 처리·중복·DLT 결과와 감사 기록 결과 |
 | `payment_audit_inbox_records`, `payment_audit_inbox_oldest_age_seconds` | Inbox 보존 레코드 수와 가장 오래된 레코드의 나이 |
 | `payment_event_retention_deleted_total`, `payment_event_retention_last_success_timestamp_seconds` | Outbox/Inbox 정리 건수와 마지막 정상 완료 시각 |
@@ -456,14 +455,10 @@ POST /api/v1/admin/payments/{paymentId}/resolve
 │   │   ├── confirm      # PaymentConfirmService, TransactionService, PG 승인 검증
 │   │   ├── cancel       # PaymentCancelService, TransactionService, 취소 정책
 │   │   ├── recovery     # RecoveryScheduler, RecoveryService, RecoveryTransactionService
-│   │   ├── outbox       # paymentId별 claim, retry/backoff, Relay Scheduler
-│   │   ├── observability # 회색지대·Outbox 메트릭
-│   │   └── port/out     # PaymentGateway, Outbox Store, Kafka Publisher 포트
+│   │   ├── observability # 회색지대 메트릭
+│   │   └── port/out     # PaymentGateway, PaymentEventOutbox 포트
 │   ├── domain           # Payment, PaymentAmount, PaymentStatus, PaymentRepository
-│   └── infrastructure   # PG Client, Circuit Breaker, PostgreSQL Outbox, Kafka 어댑터
-├── paymentaudit         # 결제 이벤트 수신 / Inbox / 감사 이력
-│   ├── application      # strict 계약 검증, canonical hash, Inbox 트랜잭션, retention
-│   └── infrastructure   # Kafka Consumer, DLT 정책, JDBC Inbox/Audit 저장
+│   └── infrastructure   # PG Client, Circuit Breaker, PostgreSQL Outbox
 ├── auth                 # 로그인 / 토큰 / 쿠키 인증
 │   ├── presentation     # AuthController
 │   │   └── dto          # 로그인 요청/응답 DTO
@@ -525,7 +520,6 @@ POST /api/v1/admin/payments/{paymentId}/resolve
 | 영속성 | Spring Data JPA, PostgreSQL, Flyway | 상태 전이, 행 잠금, 스키마 관리를 위해 사용했습니다. |
 | 보안 | Spring Security, JWT, HttpOnly 쿠키 | 쿠키 기반 인증과 권한 검증을 위해 사용했습니다. |
 | 캐시 | Spring Cache, Redis | 공연 목록/상세는 Redis Cache-Aside로 처리하고, 좌석 상태는 정합성 때문에 캐시하지 않습니다. |
-| 메시징 | Spring Kafka, Apache Kafka | Outbox 기반 at-least-once 전달과 Inbox 기반 멱등 소비를 구현했습니다. |
 | API 문서 | springdoc-openapi, Swagger UI | 운영 환경에서 API 확인이 가능하도록 사용했습니다. |
 | 테스트 | JUnit 5, Spring Boot Test, Spring Security Test, Mockito | 상태 전이와 동시성 흐름 검증에 사용했습니다. |
 | 성능 | k6, 모의 PG | 인기 공연 전체 여정 흐름을 외부 PG 부하 없이 검증하기 위해 사용했습니다. |
@@ -597,7 +591,7 @@ k6 run performance/k6/popular-event-payment-arrival-rate-spike.js
 | [docs/design/payment-outbox-design.md](docs/design/payment-outbox-design.md) | 결제 최종 상태와 이벤트를 함께 확정하는 Transactional Outbox 정책 |
 | [docs/design/redis-cache-strategy.md](docs/design/redis-cache-strategy.md) | 공연 목록/상세 Redis Cache-Aside 적용 전략 |
 | [docs/design/feature-flag-strategy.md](docs/design/feature-flag-strategy.md) | 대기열 점진 전환을 위한 관리자 Feature Flag와 장애 정책 |
-| [docs/performance/kafka-outbox-regression-test.md](docs/performance/kafka-outbox-regression-test.md) | Kafka Outbox 도입 후 성능 회귀와 broker 장애 복구 검증 |
+| [docs/performance/kafka-outbox-regression-test.md](docs/performance/kafka-outbox-regression-test.md) | Kafka Outbox 도입 후 성능 회귀와 broker 장애 복구 검증(과거 기록, Kafka는 #98에서 제거) |
 | [docs/testing/concurrentTest.md](docs/testing/concurrentTest.md) | 겹치는 좌석 요청의 동시성 검증 |
 | [docs/testing/TestCase.md](docs/testing/TestCase.md) | 상태 전이와 API 테스트 체크리스트 |
 | [docs/performance/performance-e2e-optimization-summary.md](docs/performance/performance-e2e-optimization-summary.md) | 인기 공연 전체 여정 성능 개선 과정과 최종 지표 |
