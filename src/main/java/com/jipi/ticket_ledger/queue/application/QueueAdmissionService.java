@@ -19,25 +19,12 @@ public class QueueAdmissionService {
     private final FeatureFlagService featureFlagService;
     private final QueueAdmissionStore queueAdmissionStore;
     private final QueueAdmissionMetrics metrics;
-    private final QueueAutoActivationManager autoActivationManager;
-    private final QueueLoadMonitor queueLoadMonitor;
 
     public QueueAdmissionSnapshot enter(Long userId, Long scheduleId) {
-        queueLoadMonitor.arrivalObserved();
         return withAvailableQueue(() -> {
             QueueMode mode = effectiveQueueMode();
             if (mode == QueueMode.OFF) {
                 metrics.record(mode.name(), "bypassed");
-                return QueueAdmissionSnapshot.bypassed();
-            }
-            if (mode == QueueMode.SHADOW) {
-                long waiting = queueAdmissionStore.countWaiting(scheduleId);
-                metrics.record(mode.name(), waiting > 0 ? "would_wait" : "would_admit");
-                log.info("queue shadow decision userId={} scheduleId={} waiting={} outcome={}",
-                        userId, scheduleId, waiting, waiting > 0 ? "WOULD_WAIT" : "WOULD_ADMIT");
-                if (autoActivationManager.isAutomaticControlEnabled()) {
-                    return QueueAdmissionSnapshot.bypassed(queueAdmissionStore.issueBypassPermit(userId, scheduleId));
-                }
                 return QueueAdmissionSnapshot.bypassed();
             }
 
@@ -112,6 +99,6 @@ public class QueueAdmissionService {
     }
 
     private QueueMode effectiveQueueMode() {
-        return autoActivationManager.resolve(featureFlagService.getQueueModeForRuntime());
+        return featureFlagService.getQueueModeForRuntime();
     }
 }

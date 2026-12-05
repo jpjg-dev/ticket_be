@@ -36,17 +36,6 @@ public class RedisQueueAdmissionStore implements QueueAdmissionStore {
             return token
             """, String.class);
 
-    private static final DefaultRedisScript<String> BYPASS_PERMIT_SCRIPT = new DefaultRedisScript<>("""
-            local existing = redis.call('GET', KEYS[1])
-            if existing then
-                return existing
-            end
-            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[3])
-            redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
-            redis.call('SET', KEYS[3], ARGV[2], 'PX', ARGV[3])
-            return ARGV[1]
-            """, String.class);
-
     private static final DefaultRedisScript<Long> PROMOTE_SCRIPT = new DefaultRedisScript<>("""
             redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[6])
             local tokens = redis.call('ZRANGE', KEYS[1], 0, tonumber(ARGV[1]) - 1)
@@ -166,19 +155,6 @@ public class RedisQueueAdmissionStore implements QueueAdmissionStore {
                 Long.toString(clock.millis()),
                 Long.toString(properties.entryTtl().toMillis()),
                 PREFIX + "owner:"
-        );
-    }
-
-    @Override
-    public String issueBypassPermit(Long userId, Long scheduleId) {
-        String token = UUID.randomUUID().toString();
-        String owner = ownerValue(userId, scheduleId);
-        return redisTemplate.execute(
-                BYPASS_PERMIT_SCRIPT,
-                List.of(userEntryKey(userId, scheduleId), ownerKey(token), admittedKey(token)),
-                token,
-                owner,
-                Long.toString(properties.admissionTtl().toMillis())
         );
     }
 

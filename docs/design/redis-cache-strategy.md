@@ -264,6 +264,6 @@ Redis 캐시 통합 테스트는 Testcontainers로 일회용 Redis를 실행합�
 ## 후속 과제
 
 - Redis 장애 시 backend CPU 상한을 기준으로 fallback 허용량과 상위 요청 제한 조정
-- 운영 관측값을 기준으로 대기열 최소 입장률과 자동 활성화 임계값 재교정
+- 운영 관측값을 기준으로 대기열 최소 입장률 재교정
 - 멱등성 key의 보존 기간과 DB·PG 최종 방어선 설계
 - 좌석 분산 락의 성능·장애 테스트 후 wait time, watchdog timeout 확정(좌석 락 DB fallback은 #95에서 제거)

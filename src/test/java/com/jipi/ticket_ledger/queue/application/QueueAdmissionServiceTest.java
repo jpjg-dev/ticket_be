@@ -33,20 +33,9 @@ class QueueAdmissionServiceTest {
     @Mock
     private QueueAdmissionMetrics metrics;
 
-    @Mock
-    private QueueAutoActivationManager autoActivationManager;
-
-    @Mock
-    private QueueLoadMonitor queueLoadMonitor;
-
     @InjectMocks
     private QueueAdmissionService queueAdmissionService;
 
-    @BeforeEach
-    void keepConfiguredModeWhenAutomaticActivationIsInactive() {
-        lenient().when(autoActivationManager.resolve(any(QueueMode.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
-    }
 
     @Test
     void offModeBypassesQueue() {
@@ -55,32 +44,7 @@ class QueueAdmissionServiceTest {
         QueueAdmissionSnapshot result = queueAdmissionService.enter(1L, 10L);
 
         assertEquals(QueueAdmissionStatus.BYPASSED, result.status());
-        verify(queueLoadMonitor).arrivalObserved();
         verify(queueAdmissionStore, never()).register(1L, 10L);
-    }
-
-    @Test
-    void shadowModeObservesWithoutRegisteringUser() {
-        when(featureFlagService.getQueueModeForRuntime()).thenReturn(QueueMode.SHADOW);
-        when(queueAdmissionStore.countWaiting(10L)).thenReturn(3L);
-
-        QueueAdmissionSnapshot result = queueAdmissionService.enter(1L, 10L);
-
-        assertEquals(QueueAdmissionStatus.BYPASSED, result.status());
-        verify(metrics).record("SHADOW", "would_wait");
-        verify(queueAdmissionStore, never()).register(1L, 10L);
-    }
-
-    @Test
-    void automaticShadowModeIssuesPermitForInFlightTransition() {
-        when(featureFlagService.getQueueModeForRuntime()).thenReturn(QueueMode.SHADOW);
-        when(autoActivationManager.isAutomaticControlEnabled()).thenReturn(true);
-        when(queueAdmissionStore.issueBypassPermit(1L, 10L)).thenReturn("bypass-token");
-
-        QueueAdmissionSnapshot result = queueAdmissionService.enter(1L, 10L);
-
-        assertEquals(QueueAdmissionStatus.BYPASSED, result.status());
-        assertEquals("bypass-token", result.queueToken());
     }
 
     @Test

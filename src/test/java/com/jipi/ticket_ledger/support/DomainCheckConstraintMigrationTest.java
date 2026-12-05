@@ -5,6 +5,7 @@ import com.jipi.ticket_ledger.reservation.domain.ReservationStatus;
 import com.jipi.ticket_ledger.seat.domain.SeatStatus;
 import com.jipi.ticket_ledger.user.domain.UserRole;
 import com.jipi.ticket_ledger.user.domain.UserStatus;
+import com.jipi.ticket_ledger.featureflag.domain.QueueMode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -43,7 +44,9 @@ class DomainCheckConstraintMigrationTest extends PostgresTestContainerSupport {
                 Arguments.of("users_status_check", UserStatus.values()),
                 Arguments.of("seats_status_check", SeatStatus.values()),
                 Arguments.of("reservation_groups_status_check", ReservationGroupStatus.values()),
-                Arguments.of("reservations_status_check", ReservationStatus.values())
+                Arguments.of("reservations_status_check", ReservationStatus.values()),
+                // V11(#97): SHADOW 제거 후 OFF/ENFORCED 만 허용한다.
+                Arguments.of("queue_feature_flags_mode_check", QueueMode.values())
         );
     }
 

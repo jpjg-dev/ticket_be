@@ -19,7 +19,7 @@
 | 사용자 | 현재 사용자 조회, 본인 마이페이지 접근 제어 |
 | 인증 | Refresh Token 조건부 재발급과 동시성 방어 |
 | 대기열 | Redis ZSET 순번, SSE 연결, 입장 토큰, 장애 fail-closed, AOF 연속성 |
-| 운영 제어 | Feature Flag 버전 충돌, SHADOW 자동 활성화, 용량 불변식 |
+| 운영 제어 | Feature Flag 버전 충돌, OFF/ENFORCED 수동 전환(SHADOW 거부), 용량 불변식 |
 
 <details>
 <summary>ReservationService</summary>
