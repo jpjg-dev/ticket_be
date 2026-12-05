@@ -50,7 +50,3 @@ cache:
   seat:
     layout:
       ttl: 10m
-
-queue:
-  auto-activation:
-    enabled: true

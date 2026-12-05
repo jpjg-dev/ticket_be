@@ -27,25 +27,25 @@ class QueueFeatureFlagRepositoryTest extends PostgresTestContainerSupport {
 
         int updatedCount = queueFeatureFlagRepository.updateModeIfVersionMatches(
                 QueueFeatureFlag.SINGLETON_ID,
-                QueueMode.SHADOW,
+                QueueMode.ENFORCED,
                 Instant.parse("2026-07-19T00:00:00Z"),
                 0L
         );
 
         QueueFeatureFlag reloaded = queueFeatureFlagRepository.findById(QueueFeatureFlag.SINGLETON_ID).orElseThrow();
         assertEquals(1, updatedCount);
-        assertEquals(QueueMode.SHADOW, reloaded.getQueueMode());
+        assertEquals(QueueMode.ENFORCED, reloaded.getQueueMode());
         assertEquals(1L, reloaded.getVersion());
 
         int staleUpdateCount = queueFeatureFlagRepository.updateModeIfVersionMatches(
                 QueueFeatureFlag.SINGLETON_ID,
-                QueueMode.ENFORCED,
+                QueueMode.OFF,
                 Instant.parse("2026-07-19T00:01:00Z"),
                 0L
         );
 
         assertEquals(0, staleUpdateCount);
-        assertEquals(QueueMode.SHADOW,
+        assertEquals(QueueMode.ENFORCED,
                 queueFeatureFlagRepository.findById(QueueFeatureFlag.SINGLETON_ID).orElseThrow().getQueueMode());
     }
 }

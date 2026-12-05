@@ -1,11 +1,9 @@
 package com.jipi.ticket_ledger.featureflag.presentation;
 
 import com.jipi.ticket_ledger.featureflag.application.FeatureFlagService;
-import com.jipi.ticket_ledger.featureflag.domain.QueueMode;
 import com.jipi.ticket_ledger.featureflag.domain.QueueModeSnapshot;
 import com.jipi.ticket_ledger.featureflag.presentation.dto.QueueModeResponse;
 import com.jipi.ticket_ledger.featureflag.presentation.dto.UpdateQueueModeRequest;
-import com.jipi.ticket_ledger.queue.application.QueueAutoActivationManager;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -23,7 +21,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminFeatureFlagController {
 
     private final FeatureFlagService featureFlagService;
-    private final QueueAutoActivationManager queueAutoActivationManager;
 
     @Operation(summary = "현재 큐 모드 조회")
     @GetMapping
@@ -38,10 +35,7 @@ public class AdminFeatureFlagController {
     }
 
     private QueueModeResponse toResponse(QueueModeSnapshot snapshot) {
-        QueueMode effectiveQueueMode = queueAutoActivationManager.resolve(snapshot.queueMode());
-        boolean automaticallyEnforced = snapshot.queueMode() == QueueMode.SHADOW
-                && effectiveQueueMode == QueueMode.ENFORCED
-                && queueAutoActivationManager.isAutoEnforced();
-        return QueueModeResponse.from(snapshot, effectiveQueueMode, automaticallyEnforced);
+        // 자동 활성화가 없으므로(#97) 실효 모드 = 설정 모드. 응답 필드는 FE 호환을 위해 유지한다.
+        return QueueModeResponse.from(snapshot, snapshot.queueMode(), false);
     }
 }

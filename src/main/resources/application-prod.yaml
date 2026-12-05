@@ -58,7 +58,3 @@ cache:
     layout:
       # 좌석 배치(정적). 레이아웃 변경 시 SeatLayoutCommandService 가 즉시 evict 하므로 TTL 은 안전망이다.
       ttl: 10m
-
-queue:
-  auto-activation:
-    enabled: true

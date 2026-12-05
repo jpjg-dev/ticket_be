@@ -15,7 +15,7 @@
 | 결제 Outbox | 최종 상태와 Outbox INSERT를 함께 커밋하고, paymentId별 선두 이벤트만 claim하는 Polling Relay가 Kafka로 발행합니다. 실패 이벤트는 해당 결제의 후속 이벤트만 차단하며 다른 결제는 계속 처리합니다. |
 | 결제 Audit Inbox | 감사 Consumer가 `eventId`와 canonical payload hash로 중복·충돌을 판정하고 Inbox와 감사 이력을 같은 DB 트랜잭션으로 저장합니다. malformed 이벤트는 DLT로 격리하고 DB 장애는 offset을 진행하지 않습니다. |
 | 운영 관측 | 회색지대 보정, Outbox backlog·발행·수동 재처리, Audit Consumer 처리·DLT, Inbox 보존과 retention 결과를 Micrometer 지표로 노출합니다. Prometheus 경보와 Grafana 패널은 infra repository에서 관리합니다. |
-| 대기열 Feature Flag | 관리자 제어와 실제 입장 경로를 연결했습니다. `SHADOW`에서는 요청률·CPU·Tomcat·Hikari 포화 신호를 관찰해 대기열을 자동 활성화하고, `ENFORCED`에서는 회차별 Redis ZSET, SSE 순번 갱신, 배치 승격, 입장 토큰 claim을 거쳐 예약을 생성합니다. `15명/초`, 최소 입장률 `10명/초`, 최대 backlog `10,000명`, TTL `30분`의 용량 불변식을 기동 시 검증하며 Redis 중단·SSE 단절·토큰 만료/중복·재기동 backlog·자동 모드 전환을 테스트했습니다. |
+| 대기열 Feature Flag | 관리자 제어와 실제 입장 경로를 연결했습니다. 운영자가 `OFF`/`ENFORCED`로 수동 전환하며(자동 활성화·SHADOW는 #97에서 제거), `ENFORCED`에서는 회차별 Redis ZSET, SSE 순번 갱신, 배치 승격, 입장 토큰 claim을 거쳐 예약을 생성합니다. `15명/초`, 최소 입장률 `10명/초`, 최대 backlog `10,000명`, TTL `30분`의 용량 불변식을 기동 시 검증하며 Redis 중단·SSE 단절·토큰 만료/중복·재기동 backlog를 테스트했습니다. |
 | 정합성 검증 | 동시성 테스트와 E2E 부하 테스트 후 중복 좌석/부분 성공/상태 불일치 `0`을 확인했습니다. |
 
 ## 리팩토링 후보
