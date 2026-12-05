@@ -267,27 +267,13 @@
 <details>
 <summary>Payment Outbox</summary>
 
-- [x] 정상 승인과 보정 승인은 `PaymentApproved.v1`을 `PENDING`으로 한 건 저장합니다.
-- [x] 정상 취소와 보정 취소는 `PaymentCanceled.v1`을 `PENDING`으로 한 건 저장합니다.
+- [x] 정상 승인과 보정 승인은 `PaymentApproved.v1`을 한 건 저장합니다.
+- [x] 정상 취소와 보정 취소는 `PaymentCanceled.v1`을 한 건 저장합니다.
 - [x] `CONFIRMING`과 `CANCELING` 중간 상태에서는 최종 이벤트를 생성하지 않습니다.
 - [x] Outbox UNIQUE 위반으로 INSERT가 실패하면 승인·취소 최종 상태 전이도 함께 롤백합니다.
 - [x] Outbox 저장 포트는 기존 도메인 트랜잭션 밖에서 단독 실행할 수 없습니다.
 - [x] payload는 JSONB 객체로 저장하며 `paymentKey`를 포함하지 않습니다.
-- [x] 같은 결제의 후속 이벤트는 선행 이벤트가 `PUBLISHED`된 뒤에만 claim합니다.
-- [x] 한 결제가 `HOLD_MANUAL`이어도 다른 결제 이벤트는 계속 claim합니다.
-- [x] lease 만료 후 새 token으로 재claim하고 이전 token의 결과 반영을 거부합니다.
-- [x] Kafka ACK를 받은 이벤트만 `PUBLISHED` 처리합니다.
-- [x] Kafka broker 중단 시 이벤트를 `PENDING`으로 유지하고, broker 복구 후 재발행해 `PUBLISHED`로 수렴합니다.
-- [x] 전역 스케줄링 속성을 생략한 기본 활성 상태에서도 Outbox relay와 retention scheduler가 등록됩니다.
-- [x] 같은 `paymentId`의 승인·취소 이벤트가 같은 partition에서 순서대로 전달됩니다.
-- [x] Inbox와 감사 이력은 같은 DB 트랜잭션으로 커밋됩니다.
-- [x] 같은 `eventId`와 같은 canonical payload는 중복 처리하지 않습니다.
-- [x] 같은 `eventId`와 다른 payload는 기존 감사 이력을 변경하지 않고 충돌로 격리합니다.
-- [x] malformed 이벤트를 DLT로 보낸 뒤 같은 partition의 정상 이벤트를 계속 처리합니다.
-- [x] DB 장애가 발생하면 offset을 진행하지 않고 같은 record를 재처리합니다.
-- [x] ADMIN만 `HOLD_MANUAL` Outbox 이벤트를 requeue할 수 있습니다.
-- [x] Outbox와 Inbox retention은 cutoff와 batch-size를 만족하는 행만 삭제합니다.
-- [x] Audit 처리 증거가 없거나 payload hash가 다른 `PUBLISHED` Outbox는 삭제하지 않습니다.
+- [x] 스키마에 Kafka 감사 테이블(`payment_event_inbox`·`payment_event_audit`·`payment_outbox_requeue_audit`)이 없고 Outbox는 감사 로그 컬럼만 남습니다(V12, #98).
 
 </details>
 
@@ -299,8 +285,7 @@
 
 테스트 프로필에서는 운영 스케줄러를 자동 실행하지 않습니다. 각 스케줄러 테스트는 대상 메서드를 직접 호출해 검증합니다.
 
-Testcontainers(Postgres·Kafka·Redis)는 `support/*TestContainerSupport`의 static 초기화로 **JVM당 한 번** 띄우고 Ryuk가 JVM 종료 시 정리합니다. 실행 간 재사용(`testcontainers.reuse.enable`)은 쓰지 않아 매 실행은 새 컨테이너로 시작합니다. 컨테이너가 살아 있으므로 Spring 컨텍스트 캐시가 클래스 간에 공유됩니다.
+Testcontainers(Postgres·Redis)는 `support/*TestContainerSupport`의 static 초기화로 **JVM당 한 번** 띄우고 Ryuk가 JVM 종료 시 정리합니다. 실행 간 재사용(`testcontainers.reuse.enable`)은 쓰지 않아 매 실행은 새 컨테이너로 시작합니다. 컨테이너가 살아 있으므로 Spring 컨텍스트 캐시가 클래스 간에 공유됩니다.
 
 - **클래스 간 격리**: `TestDatabaseResetListener`가 클래스 시작마다 `flyway_schema_history`를 뺀 테이블을 `TRUNCATE ... RESTART IDENTITY CASCADE`하고, 마이그레이션 기준 데이터(`V2__seed_reference_data.sql`의 `queue_feature_flags`)를 복원한 뒤 `DataInitializer`를 다시 실행하며 Redis를 `FLUSHALL`합니다. 이전의 "클래스마다 새 DB + 시작 시 데모 데이터" 상태를 그대로 재현합니다.
-- **Kafka**: 브로커를 공유하므로 Kafka 통합 테스트는 토픽·DLT·컨슈머 그룹을 클래스 전용 이름으로 둡니다. relay·consumer를 켠 컨텍스트는 백그라운드로 계속 돌기 때문에 `@DirtiesContext(AFTER_CLASS)`로 클래스 종료 시 닫습니다.
 - 여러 컨텍스트의 Hikari 풀이 동시에 살아 있으므로 테스트 Postgres는 `max_connections=500`으로 띄웁니다.

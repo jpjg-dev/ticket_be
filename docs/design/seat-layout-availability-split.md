@@ -22,7 +22,7 @@
 
 ## 레이아웃 캐시
 
-- 공연 상세 캐시와 같은 `CacheAsideLoader`(refresh lock으로 동시 미스 시 DB 적재 1회, Redis 장애 시 DB 폴백·동시 적재 상한)와 같은 Redis Circuit Breaker를 씁니다(`SeatLayoutRedisCacheAdapter`).
+- 공연 상세 캐시와 같은 `CacheAsideLoader`(프로세스 내 single-flight로 동시 미스 시 DB 적재 1회, Redis 장애 시 DB 조회, #99)와 같은 Redis Circuit Breaker를 씁니다(`SeatLayoutRedisCacheAdapter`).
 - 레이아웃은 회차 시작 시각과 무관한 정적 데이터라 공연 캐시의 "회차 시작 경계 TTL" 대신 고정 TTL(`cache.seat.layout.ttl`, 기본 10m)을 씁니다. TTL은 무효화 누락에 대한 안전망입니다.
 
 ## 레이아웃 변경과 무효화
