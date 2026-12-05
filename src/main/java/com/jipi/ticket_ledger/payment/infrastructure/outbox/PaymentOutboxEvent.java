@@ -3,8 +3,6 @@ package com.jipi.ticket_ledger.payment.infrastructure.outbox;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -45,33 +43,15 @@ public class PaymentOutboxEvent {
     @Column(nullable = false, columnDefinition = "jsonb")
     private JsonNode payload;
 
-    // 감사 기록(payment_event_audit)과 payload 를 대조하는 해시. V8 부터 NOT NULL.
+    // payload 무결성 해시(정규화 JSON 의 SHA-256). V8 부터 NOT NULL.
     @Column(nullable = false, length = 64)
     private String payloadHash;
-
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
-    private PaymentOutboxStatus status;
-
-    @Column(nullable = false)
-    private Integer retryCount;
-
-    private Instant nextRetryAt;
-
-    @Column(length = 1000)
-    private String lastError;
 
     @Column(nullable = false)
     private Instant occurredAt;
 
     @Column(nullable = false)
     private Instant createdAt;
-
-    private Instant publishedAt;
-
-    private UUID claimToken;
-
-    private Instant claimedUntil;
 
     private PaymentOutboxEvent(
             UUID eventId,
@@ -89,8 +69,6 @@ public class PaymentOutboxEvent {
         this.eventVersion = eventVersion;
         this.payload = payload;
         this.payloadHash = Objects.requireNonNull(payloadHash, "payloadHash 는 필수입니다.");
-        this.status = PaymentOutboxStatus.PENDING;
-        this.retryCount = 0;
         this.occurredAt = occurredAt;
         this.createdAt = createdAt;
     }

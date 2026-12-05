@@ -16,7 +16,6 @@ import com.jipi.ticket_ledger.payment.infrastructure.TossConfirmResponse;
 import com.jipi.ticket_ledger.payment.infrastructure.TossPaymentLookupResponse;
 import com.jipi.ticket_ledger.payment.infrastructure.outbox.PaymentOutboxEvent;
 import com.jipi.ticket_ledger.payment.infrastructure.outbox.PaymentOutboxEventRepository;
-import com.jipi.ticket_ledger.payment.infrastructure.outbox.PaymentOutboxStatus;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGateway;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
@@ -1805,7 +1804,6 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         assertEquals(PaymentStatus.APPROVED, approved.getStatus());
         assertEquals(1, approvedEvents.size());
         assertEquals("PaymentApproved", approvedEvents.getFirst().getEventType());
-        assertEquals(PaymentOutboxStatus.PENDING, approvedEvents.getFirst().getStatus());
         assertFalse(approvedEvents.getFirst().getPayload().has("paymentKey"));
         assertEquals(fixture.price, approved.getAmount());
         assertEquals(2, confirmedReservations.size());
@@ -1832,7 +1830,6 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         assertEquals(PaymentStatus.CANCELED, canceled.getStatus());
         assertEquals(2, paymentEvents.size());
         assertEquals("PaymentCanceled", paymentEvents.get(1).getEventType());
-        assertEquals(PaymentOutboxStatus.PENDING, paymentEvents.get(1).getStatus());
         assertTrue(canceledReservations.stream().allMatch(reservation -> reservation.getStatus() == ReservationStatus.CANCELED));
         assertTrue(releasedSeats.stream().allMatch(seat -> seat.getStatus() == SeatStatus.AVAILABLE));
     }

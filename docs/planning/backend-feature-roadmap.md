@@ -12,7 +12,7 @@
 | 예약 만료 | 결제하지 않은 선점 좌석을 만료 후 복구합니다. |
 | 결제 승인/취소 | 승인은 `CONFIRMING`, 취소는 `CANCELING` 회색지대를 거쳐 PG 호출 전후 트랜잭션을 대칭으로 분리합니다. 취소는 소유자 검증 후에만 수행합니다. |
 | 결제 보정 | 오래된 `CONFIRMING`/`CANCELING` 결제를 PG 조회 결과 기준으로 승인/실패/환불/취소 확정 처리합니다. 결정 규칙은 순수 함수 정책 객체로 분리했습니다. |
-| 결제 Outbox | 최종 상태와 Outbox INSERT를 함께 커밋하고, paymentId별 선두 이벤트만 claim하는 Polling Relay가 Kafka로 발행합니다. 실패 이벤트는 해당 결제의 후속 이벤트만 차단하며 다른 결제는 계속 처리합니다. |
+| 결제 Outbox | 최종 상태와 Outbox INSERT를 함께 커밋해 감사 로그로 씁니다. Kafka Relay·Audit Consumer는 도입 후 #98에서 제거했습니다(`payment-outbox-design.md`). |
 | 결제 Audit Inbox | 감사 Consumer가 `eventId`와 canonical payload hash로 중복·충돌을 판정하고 Inbox와 감사 이력을 같은 DB 트랜잭션으로 저장합니다. malformed 이벤트는 DLT로 격리하고 DB 장애는 offset을 진행하지 않습니다. |
 | 운영 관측 | 회색지대 보정, Outbox backlog·발행·수동 재처리, Audit Consumer 처리·DLT, Inbox 보존과 retention 결과를 Micrometer 지표로 노출합니다. Prometheus 경보와 Grafana 패널은 infra repository에서 관리합니다. |
 | 대기열 Feature Flag | 관리자 제어와 실제 입장 경로를 연결했습니다. 운영자가 `OFF`/`ENFORCED`로 수동 전환하며(자동 활성화·SHADOW는 #97에서 제거), `ENFORCED`에서는 회차별 Redis ZSET, SSE 순번 갱신, 배치 승격, 입장 토큰 claim을 거쳐 예약을 생성합니다. `15명/초`, 최소 입장률 `10명/초`, 최대 backlog `10,000명`, TTL `30분`의 용량 불변식을 기동 시 검증하며 Redis 중단·SSE 단절·토큰 만료/중복·재기동 backlog를 테스트했습니다. |

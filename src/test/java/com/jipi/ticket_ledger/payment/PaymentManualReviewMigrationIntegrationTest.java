@@ -71,15 +71,6 @@ class PaymentManualReviewMigrationIntegrationTest extends PostgresTestContainerS
     }
 
     @Test
-    @DisplayName("스키마: payment_event_audit.source CHECK 에 MANUAL 이 추가된다")
-    void eventAuditSourceCheckIncludesManual() {
-        String definition = constraintDefinition("payment_event_audit_source_check");
-
-        assertTrue(definition.contains("MANUAL"), definition);
-        assertTrue(definition.contains("RECOVERY"), definition);
-    }
-
-    @Test
     @DisplayName("스키마: payments 의 Instant 컬럼(진입·확정 시각)은 모두 timestamptz 다")
     void paymentInstantColumnsAreTimestamptz() {
         List<String> withoutZone = jdbcTemplate.queryForList("""
