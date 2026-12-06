@@ -5,5 +5,6 @@ public enum TossOperation {
     CONFIRM,
     CANCEL,
     LOOKUP_BY_PAYMENT_KEY,
-    LOOKUP_BY_ORDER_ID
+    LOOKUP_BY_ORDER_ID,
+    LIST_TRANSACTIONS
 }

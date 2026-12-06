@@ -10,6 +10,13 @@ public final class LogEvents {
     // Toss 외부호출 실패(승인/취소/조회)를 호출 단위에서 같은 형식으로 남기는 이벤트
     public static final String TOSS_CALL_FAIL = "TOSS_CALL_FAIL";
 
+    // PG 거래 대사 Job(#101): 시작·완료·건너뜀·실패와 불일치 발견
+    public static final String PAYMENT_RECONCILIATION_START = "PAYMENT_RECONCILIATION_START";
+    public static final String PAYMENT_RECONCILIATION_COMPLETE = "PAYMENT_RECONCILIATION_COMPLETE";
+    public static final String PAYMENT_RECONCILIATION_SKIPPED = "PAYMENT_RECONCILIATION_SKIPPED";
+    public static final String PAYMENT_RECONCILIATION_FAILED = "PAYMENT_RECONCILIATION_FAILED";
+    public static final String PAYMENT_RECONCILIATION_MISMATCH = "PAYMENT_RECONCILIATION_MISMATCH";
+
     public static final String PAYMENT_CONFIRM_START = "PAYMENT_CONFIRM_START";
     public static final String PAYMENT_CONFIRM_REJECT = "PAYMENT_CONFIRM_REJECT";
     public static final String PAYMENT_CONFIRM_SUCCESS = "PAYMENT_CONFIRM_SUCCESS";

@@ -15,6 +15,10 @@ public final class TossPaymentStatus {
         return "CANCELED".equalsIgnoreCase(status) || "PARTIAL_CANCELED".equalsIgnoreCase(status);
     }
 
+    public static boolean isPartialCanceled(String status) {
+        return "PARTIAL_CANCELED".equalsIgnoreCase(status);
+    }
+
     public static PaymentGatewayState toGatewayState(String status) {
         if (isApproved(status)) {
             return PaymentGatewayState.APPROVED;
