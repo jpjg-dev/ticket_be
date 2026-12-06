@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.time.Instant;
@@ -18,6 +19,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     Optional<Payment> findByReservationGroupId(Long reservationGroupId);
 
     Optional<Payment> findByOrderId(String orderId);
+
+    // 거래 대사(#101): Toss 거래 한 묶음(chunk)의 주문을 한 번에 읽는다.
+    List<Payment> findAllByOrderIdIn(Collection<String> orderIds);
 
     // confirm 소유자 검증용: 엔티티 로드 없이 주문 소유자 id 만 한 번에 읽는다(주문이 없으면 empty).
     @Query("select p.reservationGroup.user.id from Payment p where p.orderId = :orderId")

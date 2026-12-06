@@ -20,6 +20,9 @@ reservation:
 
 #결제 복구 스케쥴러
 payment:
+  reconciliation:
+    scheduler:
+      enabled: true
   recovery-scheduler:
     grace-ms: 60000 # 60 seconds
     fixed-delay-ms: 60000 # 1 minute

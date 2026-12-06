@@ -22,6 +22,14 @@ spring:
     # 엔티티는 서비스 트랜잭션 밖(컨트롤러)으로 내보내지 않고, 필요한 연관은 트랜잭션 안에서 fetch 한다.
     open-in-view: false
 
+  batch:
+    job:
+      # 기동 시 Job 자동 실행을 끈다. 대사 Job 은 대상일 파라미터가 필요하고 관리자 API·스케줄러만 실행한다(#101).
+      enabled: false
+    jdbc:
+      # Spring Batch 메타 테이블은 Flyway(V13)가 만든다.
+      initialize-schema: never
+
   data:
     redis:
       host: ${CACHE_REDIS_HOST}
@@ -126,6 +134,18 @@ toss:
     secret-key: ${TOSS_SECRET_KEY}
     connect-timeout: 2s
     read-timeout: 5s
+    # 거래 조회(GET /v1/transactions)는 문서상 최대 60초가 걸린다(#101 대사 배치 전용).
+    transactions-read-timeout: 60s
+
+# PG 거래 대사(#101). 스케줄러는 기본 꺼 두고 운영 프로필에서 켠다.
+payment:
+  reconciliation:
+    chunk-size: 100
+    page-size: 100
+    scheduler:
+      enabled: false
+      # 매일 04:30(서비스 타임존)에 전날 거래를 대사한다.
+      cron: "0 30 4 * * *"
 
 app:
   time:

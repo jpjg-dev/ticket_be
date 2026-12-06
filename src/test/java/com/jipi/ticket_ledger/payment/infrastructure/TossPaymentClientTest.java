@@ -216,4 +216,44 @@ class TossPaymentClientTest {
         assertEquals("CANCELED", response.status());
         serverHolder[0].verify();
     }
+
+    @Test
+    @DisplayName("거래 조회: GET /v1/transactions 에 문서 형식(yyyy-MM-dd'T'HH:mm:ss) 기간·limit·startingAfter·Basic 인증을 보내고 Transaction 배열을 읽는다(#101)")
+    void getTransactionsSendsDocumentedQueryAndParsesRows() {
+        MockRestServiceServer[] serverHolder = new MockRestServiceServer[1];
+        TossPaymentClient client = clientBoundTo(serverHolder);
+        serverHolder[0].expect(requestTo("/v1/transactions?startDate=2026-12-05T00:00:00&endDate=2026-12-05T23:59:59&limit=100&startingAfter=tx-prev"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("Authorization", EXPECTED_BASIC_AUTH))
+                .andRespond(withSuccess("""
+                        [{"mId":"tosspayments","transactionKey":"tx-1","paymentKey":"pk-1","orderId":"order-1",
+                          "method":"카드","customerKey":null,"useEscrow":false,"receiptUrl":"https://x",
+                          "status":"CANCELED","transactionAt":"2026-12-05T15:37:45+09:00","currency":"KRW","amount":11000}]
+                        """, MediaType.APPLICATION_JSON));
+
+        java.util.List<com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayTransaction> rows =
+                client.getTransactions(java.time.LocalDateTime.parse("2026-12-05T00:00:00"),
+                        java.time.LocalDateTime.parse("2026-12-05T23:59:59"), "tx-prev", 100);
+
+        assertEquals(1, rows.size());
+        assertEquals("tx-1", rows.getFirst().transactionKey());
+        assertEquals("pk-1", rows.getFirst().paymentKey());
+        assertEquals("order-1", rows.getFirst().orderId());
+        assertEquals(11000L, rows.getFirst().amount());
+        assertEquals(com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayState.CANCELED, rows.getFirst().state());
+        serverHolder[0].verify();
+    }
+
+    @Test
+    @DisplayName("거래 조회: 첫 페이지(startingAfter 없음)는 startingAfter 를 보내지 않는다")
+    void getTransactionsFirstPageOmitsCursor() {
+        MockRestServiceServer[] serverHolder = new MockRestServiceServer[1];
+        TossPaymentClient client = clientBoundTo(serverHolder);
+        serverHolder[0].expect(requestTo("/v1/transactions?startDate=2026-12-05T00:00:00&endDate=2026-12-05T23:59:59&limit=50"))
+                .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
+
+        assertEquals(0, client.getTransactions(java.time.LocalDateTime.parse("2026-12-05T00:00:00"),
+                java.time.LocalDateTime.parse("2026-12-05T23:59:59"), null, 50).size());
+        serverHolder[0].verify();
+    }
 }

@@ -6,6 +6,7 @@ import com.jipi.ticket_ledger.payment.application.port.out.PaymentGateway;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayException;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayRejectedException;
+import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayTransaction;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayTemporarilyUnavailableException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -23,6 +24,9 @@ import org.springframework.web.client.RestClientResponseException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.function.Supplier;
@@ -30,7 +34,10 @@ import java.util.function.Supplier;
 @Component
 @Slf4j
 public class TossPaymentClient implements PaymentGateway {
+    private static final DateTimeFormatter TRANSACTION_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
     private final RestClient restClient;
+    // 거래 조회는 Toss 문서상 최대 60초가 걸려 일반 호출(read-timeout 5s)과 다른 타임아웃의 클라이언트를 쓴다(#101).
+    private final RestClient transactionsRestClient;
     private final String secretKey;
     private final CircuitBreaker lookupCircuitBreaker;
     private final CircuitBreaker cancelCircuitBreaker;
@@ -42,6 +49,7 @@ public class TossPaymentClient implements PaymentGateway {
             @Value("${toss.payments.secret-key}") String secretKey,
             @Value("${toss.payments.connect-timeout}") Duration connectTimeout,
             @Value("${toss.payments.read-timeout}") Duration readTimeout,
+            @Value("${toss.payments.transactions-read-timeout}") Duration transactionsReadTimeout,
             CircuitBreakerRegistry circuitBreakerRegistry
     ) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
@@ -52,6 +60,13 @@ public class TossPaymentClient implements PaymentGateway {
                 .requestFactory(requestFactory)
                 .build();
         this.restClient = built;
+        SimpleClientHttpRequestFactory transactionsRequestFactory = new SimpleClientHttpRequestFactory();
+        transactionsRequestFactory.setConnectTimeout(connectTimeout);
+        transactionsRequestFactory.setReadTimeout(transactionsReadTimeout);
+        this.transactionsRestClient = restClientBuilder.clone()
+                .baseUrl(baseUrl)
+                .requestFactory(transactionsRequestFactory)
+                .build();
         this.secretKey = secretKey;
         this.lookupCircuitBreaker = circuitBreakerRegistry.circuitBreaker(PaymentGatewayCircuitBreakers.LOOKUP);
         this.cancelCircuitBreaker = circuitBreakerRegistry.circuitBreaker(PaymentGatewayCircuitBreakers.CANCEL);
@@ -64,6 +79,7 @@ public class TossPaymentClient implements PaymentGateway {
 
     TossPaymentClient(RestClient restClient, String secretKey, CircuitBreakerRegistry circuitBreakerRegistry) {
         this.restClient = restClient;
+        this.transactionsRestClient = restClient;
         this.secretKey = secretKey;
         this.lookupCircuitBreaker = circuitBreakerRegistry.circuitBreaker(PaymentGatewayCircuitBreakers.LOOKUP);
         this.cancelCircuitBreaker = circuitBreakerRegistry.circuitBreaker(PaymentGatewayCircuitBreakers.CANCEL);
@@ -117,6 +133,29 @@ public class TossPaymentClient implements PaymentGateway {
                         .header("Authorization", createAuthorizationHeader())
                         .retrieve()
                         .body(TossPaymentLookupResponse.class)));
+    }
+
+    // 거래 조회(대사 전용, 하루 1회 배치). 실시간 결제 경로의 조회 회로와 섞이지 않게 회로를 두지 않는다.
+    // 날짜는 문서 형식 yyyy-MM-dd'T'HH:mm:ss 로 보낸다(LocalDateTime.toString 은 초가 0이면 초를 생략해 쓰지 않는다).
+    @Override
+    public List<PaymentGatewayTransaction> getTransactions(LocalDateTime startDate, LocalDateTime endDate,
+                                                           String startingAfter, int limit) {
+        TossTransactionResponse[] page = call(TossOperation.LIST_TRANSACTIONS, null, null, null, () ->
+                transactionsRestClient.get()
+                        .uri(uriBuilder -> {
+                            uriBuilder.path("/v1/transactions")
+                                    .queryParam("startDate", TRANSACTION_DATE_FORMAT.format(startDate))
+                                    .queryParam("endDate", TRANSACTION_DATE_FORMAT.format(endDate))
+                                    .queryParam("limit", limit);
+                            if (startingAfter != null) {
+                                uriBuilder.queryParam("startingAfter", startingAfter);
+                            }
+                            return uriBuilder.build();
+                        })
+                        .header("Authorization", createAuthorizationHeader())
+                        .retrieve()
+                        .body(TossTransactionResponse[].class));
+        return page == null ? List.of() : List.of(page);
     }
 
     private <T> T execute(CircuitBreaker circuitBreaker, Supplier<T> action) {
