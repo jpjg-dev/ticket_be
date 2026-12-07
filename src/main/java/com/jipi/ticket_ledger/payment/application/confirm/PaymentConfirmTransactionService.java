@@ -90,11 +90,7 @@ public class PaymentConfirmTransactionService {
             throw new IllegalStateException("좌석 보류가 유효하지 않아 결제를 확정할 수 없습니다.");
         }
         payment.approve(approval.paymentKey(), approval.method(), approval.status(), clock.instant());
-        payment.getReservationGroup().confirm();
-        reservations.forEach(reservation -> {
-            reservation.confirm();
-            reservation.getSeat().book();
-        });
+        payment.getReservationGroup().confirmWith(reservations);
         paymentEventOutbox.append(PaymentEvent.approved(payment, PaymentEventSource.NORMAL));
 
         log.info("event={} orderId={} paymentId={} reservationGroupId={} reason={} pgStatus={} paymentKeyMasked={}",

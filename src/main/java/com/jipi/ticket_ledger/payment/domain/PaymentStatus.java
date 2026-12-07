@@ -36,6 +36,8 @@ public enum PaymentStatus {
 
     private static final Set<PaymentStatus> EXPIRY_BLOCKING = Collections.unmodifiableSet(EnumSet.copyOf(
             Arrays.stream(values()).filter(PaymentStatus::blocksReservationExpiry).toList()));
+    private static final Set<PaymentStatus> APPROVED_AT_LEAST_ONCE = Collections.unmodifiableSet(EnumSet.copyOf(
+            Arrays.stream(values()).filter(PaymentStatus::hasBeenApproved).toList()));
 
     private final Driver driver;
 
@@ -55,6 +57,22 @@ public enum PaymentStatus {
      */
     public boolean blocksReservationExpiry() {
         return driver == Driver.RECOVERY_SCHEDULER || driver == Driver.ADMIN_REVIEW;
+    }
+
+    /**
+     * PG 승인이 한 번이라도 있었던 결제인가(지금 취소 중·취소됨·취소 판단 대기여도 승인은 있었다).
+     * 대사(승인 행 판정·우리에만 있는 승인)와 마이페이지 결제 내역이 같은 기준을 쓴다.
+     */
+    public boolean hasBeenApproved() {
+        return switch (this) {
+            case APPROVED, CANCELING, CANCELED, CANCEL_REVIEW -> true;
+            case READY, CONFIRMING, FAILED, CONFIRM_REVIEW -> false;
+        };
+    }
+
+    /** {@link #hasBeenApproved()} 인 상태 집합. 대사 규칙·대사 SQL·마이페이지 조회가 함께 쓰는 단일 출처. */
+    public static Set<PaymentStatus> approvedAtLeastOnceStatuses() {
+        return APPROVED_AT_LEAST_ONCE;
     }
 
     /** 만료 후보 쿼리와 만료 트랜잭션 가드가 함께 쓰는 단일 출처. */

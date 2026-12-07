@@ -68,6 +68,19 @@ public class Payment {
     @Column(length = 30)
     private PaymentReviewReason reviewReason;
 
+    /**
+     * PG 취소 멱등키. 사용자 취소·재취소(보정)·CONFIRMING 보정 환불이 모두 이 키를 써야 PG 가 같은 취소로 dedupe 한다.
+     * 트랜잭션 밖(PG 호출 구간)에서는 엔티티 대신 id 만 들고 있으므로 정적 메서드로 둔다.
+     */
+    public static String cancelIdempotencyKey(Long paymentId) {
+        return "cancel:" + paymentId;
+    }
+
+    /** PG 승인 멱등키. 같은 주문의 승인 재요청이 PG 에서 같은 승인으로 dedupe 된다. */
+    public static String confirmIdempotencyKey(String orderId) {
+        return "confirm:" + orderId;
+    }
+
     public Payment(ReservationGroup reservationGroup, Integer amount, Instant now, String orderId) {
         this(reservationGroup, amount, now, orderId, "KRW");
     }

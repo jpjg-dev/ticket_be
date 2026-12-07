@@ -6,9 +6,7 @@ import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentReconciliationResult;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 
-import java.util.EnumSet;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * Toss 거래 한 행과 우리 결제 한 건을 비교하는 순수 판정 규칙(#101). DB·PG 호출 없이 입력만 보고 판정한다.
@@ -19,8 +17,6 @@ import java.util.Set;
 final class PaymentReconciliationRule {
 
     // 승인 거래가 "있었던" 결제의 현재 상태. 승인 뒤 취소가 진행·완료·격리됐어도 그날 승인 행과는 맞는다.
-    private static final Set<PaymentStatus> APPROVED_AT_LEAST_ONCE = EnumSet.of(
-            PaymentStatus.APPROVED, PaymentStatus.CANCELING, PaymentStatus.CANCELED, PaymentStatus.CANCEL_REVIEW);
 
     private PaymentReconciliationRule() {
     }
@@ -46,7 +42,7 @@ final class PaymentReconciliationRule {
 
     // 승인 행(DONE): 우리도 승인된 적이 있어야 하고, 금액은 PG 승인 금액(부가세 포함 total)과 같아야 한다.
     private static Decision decideApproval(PaymentGatewayTransaction transaction, Payment payment) {
-        if (!APPROVED_AT_LEAST_ONCE.contains(payment.getStatus())) {
+        if (!payment.getStatus().hasBeenApproved()) {
             // PG 는 승인했는데 우리는 READY/CONFIRMING/FAILED/CONFIRM_REVIEW: 돈은 빠졌는데 예매 확정이 안 됐을 수 있다.
             return Decision.of(PaymentReconciliationResult.STATUS_MISMATCH, "PG_APPROVED_BUT_NOT_APPROVED");
         }
@@ -73,7 +69,7 @@ final class PaymentReconciliationRule {
 
     // 실패·만료 행(ABORTED/EXPIRED): 우리가 승인 상태로 갖고 있으면 PG 에 없는 돈을 확정한 것이다.
     private static Decision decideFailure(Payment payment) {
-        if (APPROVED_AT_LEAST_ONCE.contains(payment.getStatus())) {
+        if (payment.getStatus().hasBeenApproved()) {
             return Decision.of(PaymentReconciliationResult.STATUS_MISMATCH, "PG_FAILED_BUT_APPROVED");
         }
         return Decision.of(PaymentReconciliationResult.MATCHED, "FAILURE_MATCHED");

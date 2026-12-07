@@ -82,18 +82,14 @@ public class PaymentReviewAdminService {
     private void failConfirmReview(Payment payment) {
         List<Reservation> reservations = loadReservations(payment);
         payment.failFromReview();
-        payment.getReservationGroup().expireReservations(reservations);
+        payment.getReservationGroup().expireWith(reservations);
     }
 
     // 취소 확인 종결: 취소 FINALIZE 와 같은 목표 상태(CANCELED / CANCELED / BOOKED→AVAILABLE) + 취소 이벤트.
     private void cancelCancelReview(Payment payment, Instant canceledAt) {
         List<Reservation> reservations = loadReservations(payment);
         payment.cancelFromReview(canceledAt);
-        payment.getReservationGroup().cancel();
-        reservations.forEach(reservation -> {
-            reservation.cancel(canceledAt);
-            reservation.getSeat().releaseBooked();
-        });
+        payment.getReservationGroup().cancelWith(reservations, canceledAt);
         paymentEventOutbox.append(PaymentEvent.canceled(payment, PaymentEventSource.MANUAL));
     }
 

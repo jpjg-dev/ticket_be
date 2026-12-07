@@ -399,8 +399,8 @@ class SeatHoldPolicyConsistencyTest {
         PaymentApiController controller = new PaymentApiController(
                 new PaymentService(mock(PaymentPreparationService.class),
                         new PaymentQueryService(paymentRepository, reservationRepository),
-                        confirmService, mock(com.jipi.ticket_ledger.payment.application.cancel.PaymentCancelService.class)),
-                recoveryService);
+                        confirmService, mock(com.jipi.ticket_ledger.payment.application.cancel.PaymentCancelService.class),
+                        recoveryService));
 
         ConfirmPaymentResponse response = controller.confirmPayment(new ConfirmPaymentRequest(PAYMENT_KEY, ORDER_ID, amount), USER_ID);
 

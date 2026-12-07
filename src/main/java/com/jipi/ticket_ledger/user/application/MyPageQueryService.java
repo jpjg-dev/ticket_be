@@ -43,7 +43,7 @@ public class MyPageQueryService {
         );
         List<Payment> payments = paymentRepository.findByReservationGroupUserIdAndStatusIn(
                 userId,
-                List.of(PaymentStatus.APPROVED, PaymentStatus.CANCELING, PaymentStatus.CANCEL_REVIEW, PaymentStatus.CANCELED),
+                List.copyOf(PaymentStatus.approvedAtLeastOnceStatuses()),
                 Sort.by(Sort.Direction.DESC, "requestedAt")
         );
         return responseMapper.toResponse(reservations, payments);

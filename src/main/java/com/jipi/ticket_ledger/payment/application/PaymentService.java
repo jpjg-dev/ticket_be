@@ -4,6 +4,8 @@ import com.jipi.ticket_ledger.payment.application.cancel.PaymentCancelService;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmService;
 import com.jipi.ticket_ledger.payment.application.model.PaymentStatusResult;
 import com.jipi.ticket_ledger.payment.application.model.ReadyPaymentResult;
+import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayException;
+import com.jipi.ticket_ledger.payment.application.recovery.PaymentRecoveryService;
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +22,7 @@ public class PaymentService {
     private final PaymentQueryService paymentQueryService;
     private final PaymentConfirmService paymentConfirmService;
     private final PaymentCancelService paymentCancelService;
+    private final PaymentRecoveryService paymentRecoveryService;
 
     public ReadyPaymentResult readyPaymentResult(Long reservationGroupId, Long requesterUserId) {
         Payment payment = paymentPreparationService.readyPayment(reservationGroupId, requesterUserId);
@@ -28,12 +31,25 @@ public class PaymentService {
 
     /**
      * 결제 승인 API 진입점. 요청자가 주문(결제) 소유자인지 <b>가장 먼저</b> 확인한다 — 불일치면 403 이고,
-     * 승인 회로 진입·CONFIRMING 기록·PG 호출, 그리고 호출 측의 실패 후 동기 재조회 경로까지 아무것도 타지 않는다.
+     * 승인 회로 진입·CONFIRMING 기록·PG 호출, 그리고 실패 후 동기 재조회까지 아무것도 타지 않는다.
+     * <p>
+     * 승인 도중 회색지대(통신 끊김/검증 실패 등)로 결제가 CONFIRMING 에 남았을 수 있으면 동기 재조회로 최종 확인을 시도한다.
+     * CONFIRMING 이 아니면(confirm 진입 전 정상 비즈니스 거절: 만료/금액 등) 원래 예외를 그대로 던진다.
      */
     public PaymentStatusResult confirmPaymentResult(String paymentKey, String orderId, Integer amount, Long requesterUserId) {
         paymentQueryService.verifyOrderOwner(orderId, requesterUserId);
-        Payment payment = paymentConfirmService.confirm(paymentKey, orderId, amount);
-        return paymentQueryService.getPaymentStatusResult(payment.getId());
+        try {
+            Payment payment = paymentConfirmService.confirm(paymentKey, orderId, amount);
+            return paymentQueryService.getPaymentStatusResult(payment.getId());
+        } catch (PaymentGatewayException | IllegalStateException e) {
+            PaymentRecoveryService.SyncReconcileResult result = paymentRecoveryService.reconcileConfirmingPaymentByOrderId(orderId);
+            if (!result.handled()) {
+                throw e;
+            }
+            // 동기 재조회로 해소됐으면 그 상태를, 아직 PG 가 응답 못 하면 CONFIRMING 을 반환하고 보정 스케줄러에 위임한다.
+            // 상태 조회 API 와 같은 진입점(소유자 확인 포함)을 쓴다 — 여기까지 왔다면 소유자 확인은 이미 통과했다.
+            return paymentQueryService.getPaymentStatusResult(result.paymentId(), requesterUserId);
+        }
     }
 
     /** 결제 상태 조회. 소유자가 아니면 403. */

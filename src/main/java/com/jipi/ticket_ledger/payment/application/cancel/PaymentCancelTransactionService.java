@@ -189,11 +189,7 @@ public class PaymentCancelTransactionService {
     private void applyCancellation(Payment payment, List<Reservation> reservations) {
         Instant canceledAt = clock.instant();
         payment.cancel(canceledAt);
-        payment.getReservationGroup().cancel();
-        reservations.forEach(reservation -> {
-            reservation.cancel(canceledAt);
-            reservation.getSeat().releaseBooked();
-        });
+        payment.getReservationGroup().cancelWith(reservations, canceledAt);
     }
 
     private CancelingPaymentSnapshot toSnapshot(Payment payment, Long reservationGroupId, Long ownerUserId) {

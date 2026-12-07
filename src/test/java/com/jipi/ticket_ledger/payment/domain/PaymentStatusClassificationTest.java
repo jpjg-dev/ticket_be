@@ -47,4 +47,11 @@ class PaymentStatusClassificationTest {
                 .filter(status -> status.driver() == Driver.NONE)
                 .forEach(status -> assertFalse(status.blocksReservationExpiry(), status + " 는 종결인데 만료를 막는다"));
     }
+
+    @Test
+    @DisplayName("승인 이력 집합(대사 규칙·대사 SQL·마이페이지 공통)은 승인 뒤 상태만 담고, 승인 전·승인 실패 상태는 뺀다")
+    void approvedAtLeastOnceStatuses() {
+        assertEquals(EnumSet.of(PaymentStatus.APPROVED, PaymentStatus.CANCELING, PaymentStatus.CANCELED, PaymentStatus.CANCEL_REVIEW),
+                PaymentStatus.approvedAtLeastOnceStatuses());
+    }
 }

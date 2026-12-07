@@ -9,9 +9,6 @@ import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentEventOutbox;
 import com.jipi.ticket_ledger.reservation.domain.Reservation;
 import com.jipi.ticket_ledger.reservation.domain.ReservationGroup;
-import com.jipi.ticket_ledger.reservation.domain.ReservationGroupStatus;
-import com.jipi.ticket_ledger.reservation.domain.ReservationStatus;
-import com.jipi.ticket_ledger.seat.domain.SeatStatus;
 import com.jipi.ticket_ledger.reservation.domain.ReservationRepository;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
 import lombok.RequiredArgsConstructor;
@@ -138,40 +135,15 @@ public class PaymentRecoveryTransactionService {
             Instant approvedAt
     ) {
         payment.approve(paymentKey, method, pgStatus, approvedAt);
-        payment.getReservationGroup().confirm();
-        reservations.forEach(reservation -> {
-            reservation.confirm();
-            reservation.getSeat().book();
-        });
+        payment.getReservationGroup().confirmWith(reservations);
     }
 
     // 결제는 실패로, 보류는 풀어 준다. 좌석 유실(SEAT_UNAVAILABLE) 방어 분기는 보류가 이미 깨진 상태에서 들어오므로
-    // 아직 원래 상태인 것만 도메인 메서드로 전이한다. 무조건 전이하면 전이 예외로 CONFIRMING 이 남고, 다음 주기 조회는
-    // (전액 환불돼) CANCELED → FAIL 결정이 되지만 같은 전이 예외가 매 주기 반복돼 수렴하지 못한다.
-    // 좌석 해제는 우리 예약의 전이에 묶는다: 우리 예약이 PENDING 일 때만 좌석 HELD 를 풀어 준다. 활성 좌석 유니크
-    // (V7 uk_reservations_active_seat) 때문에 우리 예약이 PENDING 이면 그 HELD 는 우리 것이다. 우리 예약이 이미
-    // PENDING 이 아니면 좌석 HELD 는 다른 사람의 보류일 수 있어 건드리지 않는다.
+    // 아직 원래 상태인 것만 전이한다(#88, 규칙은 ReservationGroup.expireWithSkippingBroken).
     private void failAndRelease(Payment payment, List<Reservation> reservations) {
         payment.fail();
         ReservationGroup group = payment.getReservationGroup();
-        boolean skipped = false;
-        if (group.getStatus() == ReservationGroupStatus.PENDING) {
-            group.expire();
-        } else {
-            skipped = true;
-        }
-        for (Reservation reservation : reservations) {
-            if (reservation.getStatus() != ReservationStatus.PENDING) {
-                skipped = true;
-                continue;
-            }
-            reservation.expire();
-            if (reservation.getSeat().getStatus() == SeatStatus.HELD) {
-                reservation.getSeat().release();
-            } else {
-                skipped = true;
-            }
-        }
+        boolean skipped = group.expireWithSkippingBroken(reservations);
         if (skipped) {
             // 정상 흐름(CONFIRMING 은 만료에서 보호)에선 생기지 않는 상태다. 사람이 볼 수 있게 남긴다.
             log.error("Payment failed with skipped hold transitions. paymentId={} orderId={} groupStatus={} reservations={}",

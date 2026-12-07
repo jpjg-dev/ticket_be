@@ -9,7 +9,6 @@ import com.jipi.ticket_ledger.event.domain.Schedule;
 import com.jipi.ticket_ledger.payment.application.PaymentService;
 import com.jipi.ticket_ledger.payment.application.model.PaymentStatusResult;
 import com.jipi.ticket_ledger.payment.application.model.ReadyPaymentResult;
-import com.jipi.ticket_ledger.payment.application.recovery.PaymentRecoveryService;
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.payment.presentation.dto.PaymentFailRedirectRequest;
@@ -60,9 +59,6 @@ class PaymentApiControllerTest {
 
     @MockitoBean
     private PaymentService paymentService;
-
-    @MockitoBean
-    private PaymentRecoveryService paymentRecoveryService;
 
     @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
@@ -150,7 +146,7 @@ class PaymentApiControllerTest {
     }
 
     @Test
-    @DisplayName("다른 사용자의 주문을 승인하면 403을 반환하고 동기 재조회(reconcile)를 타지 않는다")
+    @DisplayName("다른 사용자의 주문을 승인하면 403을 반환한다(재조회를 타지 않는 순서는 PaymentServiceTest 가 고정)")
     void confirmPaymentForbidden() throws Exception {
         doThrow(new ForbiddenAccessException("잘못된 접근 입니다."))
                 .when(paymentService).confirmPaymentResult("pay-key", "order-1", 110000, 100L);
@@ -162,8 +158,6 @@ class PaymentApiControllerTest {
                                 """))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
-
-        verifyNoInteractions(paymentRecoveryService);
     }
 
     @Test
