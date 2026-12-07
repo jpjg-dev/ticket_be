@@ -162,10 +162,11 @@ class ReservationServiceTest {
             return reservationGroup;
         });
 
-        assertThrows(IllegalStateException.class,
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> reservationService.createReservation(1L, 1L, List.of(10L)));
 
-        verify(reservationRepository, never()).save(any());
+        assertEquals("선택 가능한 좌석만 예약 가능합니다.", exception.getMessage());
+        verify(reservationRepository, never()).saveAll(any());
     }
 
     @Test
@@ -231,6 +232,45 @@ class ReservationServiceTest {
         assertEquals(77L, reservationGroupId);
         assertEquals(SeatStatus.HELD, seat.getStatus());
         verify(reservationRepository).saveAll(any());
+    }
+
+    @Test
+    @DisplayName("createReservation: 회차 A 로 입장해 회차 B 좌석을 요청하면 거절하고 아무것도 저장하지 않는다")
+    void createReservationRejectsSeatOfOtherSchedule() {
+        Seat otherScheduleSeat = createSeatInSchedule(2L);
+        when(userRepository.getReferenceById(1L)).thenReturn(createUser());
+        when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L))).thenReturn(List.of(otherScheduleSeat));
+
+        assertScheduleMismatchRejected(List.of(10L), otherScheduleSeat);
+    }
+
+    @Test
+    @DisplayName("createReservation: 회차 A 좌석에 회차 B 좌석을 섞어 요청해도 거절하고 아무것도 저장하지 않는다")
+    void createReservationRejectsMixedScheduleSeats() {
+        Seat ownSeat = createSeatInSchedule(1L);
+        Seat otherScheduleSeat = createSeatInSchedule(2L);
+        when(userRepository.getReferenceById(1L)).thenReturn(createUser());
+        when(seatRepository.findAllByIdInOrderByIdAsc(List.of(10L, 20L))).thenReturn(List.of(ownSeat, otherScheduleSeat));
+
+        assertScheduleMismatchRejected(List.of(10L, 20L), ownSeat, otherScheduleSeat);
+    }
+
+    private void assertScheduleMismatchRejected(List<Long> seatIds, Seat... seats) {
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> reservationService.createReservation(1L, 1L, seatIds));
+
+        assertEquals("선택한 회차와 좌석 정보가 일치하지 않습니다.", exception.getMessage());
+        for (Seat seat : seats) {
+            assertEquals(SeatStatus.AVAILABLE, seat.getStatus());
+        }
+        verify(reservationGroupRepository, never()).save(any());
+        verify(reservationRepository, never()).saveAll(any());
+    }
+
+    private Seat createSeatInSchedule(Long scheduleId) {
+        Seat seat = createSeat();
+        ReflectionTestUtils.setField(seat.getSchedule(), "id", scheduleId);
+        return seat;
     }
 
     private Seat createSeat() {
