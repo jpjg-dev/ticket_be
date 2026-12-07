@@ -58,7 +58,7 @@ public class PaymentConfirmService {
                 paymentKey,
                 confirmingPayment.orderId(),
                 confirmingPayment.totalAmountWithVat(),
-                createConfirmIdempotencyKey(confirmingPayment.orderId())
+                Payment.confirmIdempotencyKey(confirmingPayment.orderId())
         );
     }
 
@@ -67,9 +67,5 @@ public class PaymentConfirmService {
             return paymentGateway.getPaymentByPaymentKey(paymentKey);
         }
         return paymentGateway.getPaymentByOrderId(orderId);
-    }
-
-    private String createConfirmIdempotencyKey(String orderId) {
-        return "confirm:" + orderId;
     }
 }

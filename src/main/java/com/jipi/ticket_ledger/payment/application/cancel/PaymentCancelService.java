@@ -3,6 +3,7 @@ package com.jipi.ticket_ledger.payment.application.cancel;
 import com.jipi.ticket_ledger.global.log.LogEvents;
 import com.jipi.ticket_ledger.payment.application.event.PaymentEventSource;
 import com.jipi.ticket_ledger.payment.application.observability.PaymentRecoveryMetrics;
+import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
 import com.jipi.ticket_ledger.global.log.PaymentLogFormatter;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGateway;
@@ -21,7 +22,7 @@ import org.springframework.stereotype.Service;
  * 확인되지 않으면 CANCELING 을 유지한 채 그 상태를 반환한다(동기에선 재시도 루프를 돌지 않고 Phase 3 스케줄러가 수렴).
  * <p>
  * {@link #cancel} 동기 경로와 {@link #recoverCanceling} 비동기 보정 경로는 재취소 파이프라인
- * ({@link #requestCancelDecideApply})를 같은 멱등키({@code "cancel:"+id})로 공유한다.
+ * ({@link #requestCancelDecideApply})를 같은 멱등키({@link Payment#cancelIdempotencyKey})로 공유한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -139,7 +140,7 @@ public class PaymentCancelService {
                     snapshot.paymentKey(),
                     cancelReason,
                     snapshot.currency(),
-                    createCancelIdempotencyKey(snapshot.paymentId())
+                    Payment.cancelIdempotencyKey(snapshot.paymentId())
             );
             return PgCancelState.from(response);
         } catch (PaymentGatewayException cancelException) {
@@ -188,9 +189,5 @@ public class PaymentCancelService {
         } else {
             log.warn(format, args);
         }
-    }
-
-    private String createCancelIdempotencyKey(Long paymentId) {
-        return "cancel:" + paymentId;
     }
 }

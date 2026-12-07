@@ -93,7 +93,7 @@ public class PaymentRecoveryService {
                         lookup.paymentKey(),
                         decision.refundReason(),
                         snapshot.currency(),
-                        "cancel:" + paymentId
+                        Payment.cancelIdempotencyKey(paymentId)
                 );
             } catch (PaymentGatewayException e) {
                 // 취소(환불) 호출 실패 로그는 PG 어댑터가 남긴다. CONFIRMING 유지 → 다음 주기 재시도.

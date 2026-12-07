@@ -373,4 +373,13 @@ class PaymentTest {
         assertTrue(confirmReview.getStatus() == PaymentStatus.CONFIRM_REVIEW
                 && cancelReview.getStatus() == PaymentStatus.CANCEL_REVIEW);
     }
+
+    @Test
+    @DisplayName("멱등키 형식 고정: 취소(사용자 취소·재취소·보정 환불 공통) cancel:{paymentId}, 승인 confirm:{orderId}")
+    void idempotencyKeyFormat() {
+        // 형식이 바뀌면 배포 전후로 같은 결제의 PG 재호출이 다른 키가 돼 dedupe 되지 않는다.
+        // 각 경로가 이 메서드를 쓰는지는 PaymentCancelServiceTest·PaymentRecoveryServiceTest 의 PG 호출 인자 검증이 고정한다.
+        assertEquals("cancel:10", Payment.cancelIdempotencyKey(10L));
+        assertEquals("confirm:order-1", Payment.confirmIdempotencyKey("order-1"));
+    }
 }
