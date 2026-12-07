@@ -267,10 +267,7 @@ public class DataInitializer implements ApplicationRunner {
             List<Reservation> reservations = new ArrayList<>();
             for (Seat seat : seats) {
                 seat.hold();
-                seat.book();
-                Reservation reservation = new Reservation(seat, group, now);
-                reservation.confirm();
-                reservations.add(reservation);
+                reservations.add(new Reservation(seat, group, now));
                 amount += seat.getPrice();
             }
             reservationRepository.saveAll(reservations);
@@ -279,7 +276,7 @@ public class DataInitializer implements ApplicationRunner {
             // 개발 이력 fixture는 한 번 샘플링한 기준 시각으로 전체 상태 이력을 구성한다.
             payment.confirming(now);
             payment.approve("perf-mypage-paykey-" + sequence, "CARD", "DONE", now);
-            group.confirm();
+            group.confirmWith(reservations);
         }
     }
 
@@ -363,47 +360,23 @@ public class DataInitializer implements ApplicationRunner {
         Payment payment = paymentRepository.save(new Payment(group, amount, now, orderId));
 
         if (seed.status == ReservationGroupStatus.CONFIRMED) {
-            for (Seat seat : seatsForGroup) {
-                seat.book();
-                if (bookedSeatIds != null) {
-                    bookedSeatIds.add(seat.getId());
-                }
-            }
             payment.confirming(now);
             payment.approve("paykey-" + orderId, "CARD", "DONE", now);
-            group.confirm();
-            for (Reservation reservation : reservations) {
-                reservation.confirm();
+            group.confirmWith(reservations);
+            if (bookedSeatIds != null) {
+                seatsForGroup.forEach(seat -> bookedSeatIds.add(seat.getId()));
             }
         } else if (seed.status == ReservationGroupStatus.CANCELED) {
-            for (Seat seat : seatsForGroup) {
-                seat.book();
-            }
             payment.confirming(now);
             payment.approve("paykey-" + orderId, "CARD", "DONE", now);
-            group.confirm();
-            for (Reservation reservation : reservations) {
-                reservation.confirm();
-            }
+            group.confirmWith(reservations);
 
             payment.startCanceling(now);
             payment.cancel(now);
-            for (Reservation reservation : reservations) {
-                reservation.cancel(now);
-            }
-            group.cancel();
-            for (Seat seat : seatsForGroup) {
-                seat.releaseBooked();
-            }
+            group.cancelWith(reservations, now);
         } else {
             payment.fail();
-            for (Reservation reservation : reservations) {
-                reservation.expire();
-            }
-            group.expire();
-            for (Seat seat : seatsForGroup) {
-                seat.release();
-            }
+            group.expireWith(reservations);
         }
 
         // 전이를 그룹마다 바로 반영한다. 좌석 풀을 재사용하는 다음 그룹의 PENDING INSERT 가 아직 반영 안 된

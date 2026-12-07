@@ -64,11 +64,7 @@ public class ReservationExpirationTransactionService {
                     LogEvents.PAYMENT_EXPIRE_SUCCESS, orderId, paymentId, reservationGroup.getId(), "READY_TO_FAILED");
         }
 
-        reservationGroup.expire();
-        pendingReservations.forEach(reservation -> {
-            reservation.expire();
-            reservation.getSeat().release();
-        });
+        reservationGroup.expireWith(pendingReservations);
         log.warn("event={} orderId={} paymentId={} reservationGroupId={} expiredCount={} reason={}",
                 LogEvents.RESERVATION_EXPIRE_SUCCESS, orderId, paymentId, reservationGroup.getId(), pendingReservations.size(), trigger);
         return pendingReservations.size();

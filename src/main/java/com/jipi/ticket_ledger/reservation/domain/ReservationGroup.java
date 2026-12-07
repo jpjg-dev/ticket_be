@@ -116,11 +116,81 @@ public class ReservationGroup {
                 .sum();
     }
 
-    public void expireReservations(List<Reservation> reservations) {
+    // ---- 그룹·예약·좌석 연쇄 전이의 단일 출처(#102). 좌석 book/release/releaseBooked 선택은 이 메서드들 안에서만 한다. ----
+
+    /** 결제 승인 확정: 그룹 CONFIRMED, 예약 CONFIRMED, 좌석 HELD → BOOKED. */
+    public void confirmWith(List<Reservation> reservations) {
+        requireOwn(reservations);
+        confirm();
+        reservations.forEach(reservation -> {
+            reservation.confirm();
+            reservation.getSeat().book();
+        });
+    }
+
+    /** 결제 취소 확정: 그룹 CANCELED, 예약 CANCELED, 좌석 BOOKED → AVAILABLE. */
+    public void cancelWith(List<Reservation> reservations, Instant canceledAt) {
+        requireOwn(reservations);
+        cancel();
+        reservations.forEach(reservation -> {
+            reservation.cancel(canceledAt);
+            reservation.getSeat().releaseBooked();
+        });
+    }
+
+    /** 미결제 보류 만료(만료 스케줄러·승인 확인 관리자 종결): 그룹 EXPIRED, 예약 EXPIRED, 좌석 HELD → AVAILABLE. */
+    public void expireWith(List<Reservation> reservations) {
+        requireOwn(reservations);
         expire();
         reservations.forEach(reservation -> {
             reservation.expire();
             reservation.getSeat().release();
         });
+    }
+
+    /**
+     * 결제 실패(보정 FAIL)용 관대한 만료(#88). 보류가 이미 깨진 상태로 들어올 수 있어 아직 원래 상태인 것만 전이한다.
+     * <ul>
+     *   <li>그룹은 PENDING 일 때만 EXPIRED.</li>
+     *   <li>예약은 PENDING 일 때만 EXPIRED.</li>
+     *   <li>좌석은 우리 예약을 PENDING 에서 만료시킨 경우에만, 그리고 HELD 일 때만 해제한다. 활성 좌석 유니크(V7)
+     *       때문에 우리 예약이 PENDING 이면 그 HELD 는 우리 것이고, 아니면 다른 사람의 보류일 수 있어 건드리지 않는다.</li>
+     * </ul>
+     * 무조건 전이하면 전이 예외로 결제가 CONFIRMING 에 남아 매 주기 같은 예외로 수렴하지 못한다.
+     *
+     * @return 건너뛴 전이가 하나라도 있으면 true(호출자가 사람이 볼 수 있게 기록한다)
+     */
+    public boolean expireWithSkippingBroken(List<Reservation> reservations) {
+        requireOwn(reservations);
+        boolean skipped = false;
+        if (this.status == ReservationGroupStatus.PENDING) {
+            expire();
+        } else {
+            skipped = true;
+        }
+        for (Reservation reservation : reservations) {
+            if (reservation.getStatus() != ReservationStatus.PENDING) {
+                skipped = true;
+                continue;
+            }
+            reservation.expire();
+            if (reservation.getSeat().getStatus() == SeatStatus.HELD) {
+                reservation.getSeat().release();
+            } else {
+                skipped = true;
+            }
+        }
+        return skipped;
+    }
+
+    // 다른 그룹의 예약으로 이 그룹의 연쇄 전이를 돌리지 않는다. 지연 로딩 프록시라 인스턴스가 달라도 같은 그룹일 수 있어 id 로도 비교한다.
+    private void requireOwn(List<Reservation> reservations) {
+        for (Reservation reservation : reservations) {
+            ReservationGroup owner = reservation.getReservationGroup();
+            boolean own = owner == this || (this.id != null && this.id.equals(owner.getId()));
+            if (!own) {
+                throw new IllegalArgumentException("다른 예매 묶음의 예약은 이 묶음과 함께 전이할 수 없습니다.");
+            }
+        }
     }
 }
