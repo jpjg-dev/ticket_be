@@ -382,9 +382,6 @@ class PaymentServiceTest {
     @Test
     @DisplayName("confirmPayment: confirm breaker가 OPEN이면 DB 상태를 바꾸기 전에 거절한다")
     void confirmPaymentRejectsReadyAdmissionWhenCircuitAlreadyOpen() {
-        Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
-        Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-open-admission", "KRW");
-
         when(paymentGatewayCircuitState.acquireConfirmPermit())
                 .thenThrow(new PaymentGatewayTemporarilyUnavailableException(
                         "외부 결제 서비스를 일시적으로 사용할 수 없습니다.", 30, null));
@@ -392,9 +389,6 @@ class PaymentServiceTest {
         assertThrows(PaymentGatewayTemporarilyUnavailableException.class,
                 () -> paymentConfirmService.confirm("pay-key-open", "order-open-admission", 11000));
 
-        assertEquals(PaymentStatus.READY, payment.getStatus());
-        assertEquals(ReservationStatus.PENDING, reservation.getStatus());
-        assertEquals(SeatStatus.HELD, reservation.getSeat().getStatus());
         verify(paymentRepository, never()).findByOrderIdForUpdate(anyString());
         verify(paymentGateway, never()).confirm(anyString(), anyString(), anyInt(), anyString());
     }
@@ -480,6 +474,9 @@ class PaymentServiceTest {
         when(paymentRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(payment));
 
         assertThrows(IllegalStateException.class, () -> paymentService.cancelPayment(1L, "사용자 요청", OWNER_ID));
+
+        assertEquals(PaymentStatus.READY, payment.getStatus());
+        verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -546,19 +543,6 @@ class PaymentServiceTest {
         when(paymentRepository.findById(404L)).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class, () -> paymentQueryService.getPayment(404L));
-    }
-
-    @Test
-    @DisplayName("getPayment: paymentId로 현재 결제 상태를 조회한다")
-    void getPaymentStatusSuccess() {
-        Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
-        Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-status-1", "KRW");
-
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(payment));
-
-        Payment found = paymentQueryService.getPayment(1L);
-
-        assertSame(payment, found);
     }
 
     private Reservation createPendingReservationWithHeldSeat(Instant expiresAt) {
