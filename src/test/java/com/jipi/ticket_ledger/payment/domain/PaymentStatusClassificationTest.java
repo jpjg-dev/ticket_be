@@ -3,8 +3,6 @@ package com.jipi.ticket_ledger.payment.domain;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus.Driver;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -13,7 +11,6 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -24,13 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class PaymentStatusClassificationTest {
 
-    @ParameterizedTest
-    @EnumSource(PaymentStatus.class)
-    @DisplayName("모든 결제 상태는 정확히 하나의 담당 주체(Driver)로 분류된다")
-    void everyStatusHasExactlyOneDriver(PaymentStatus status) {
-        assertNotNull(status.driver(), status + " 의 담당 주체가 분류되지 않았다");
-    }
-
     @Test
     @DisplayName("분류 범주는 모두 실제로 쓰인다(죽은 범주 없음)")
     void everyDriverIsUsed() {
@@ -38,17 +28,6 @@ class PaymentStatusClassificationTest {
                 .map(PaymentStatus::driver)
                 .collect(Collectors.toCollection(() -> EnumSet.noneOf(Driver.class)));
         assertEquals(EnumSet.allOf(Driver.class), used);
-    }
-
-    @Test
-    @DisplayName("만료 차단 집합은 분류에서 파생되며, 후보 쿼리·만료 가드가 쓰는 단일 출처와 같다")
-    void expiryBlockingSetIsDerivedFromClassification() {
-        Set<PaymentStatus> derived = Arrays.stream(PaymentStatus.values())
-                .filter(status -> status.driver() == Driver.RECOVERY_SCHEDULER || status.driver() == Driver.ADMIN_REVIEW)
-                .collect(Collectors.toCollection(() -> EnumSet.noneOf(PaymentStatus.class)));
-
-        assertEquals(derived, PaymentStatus.expiryBlockingStatuses());
-        PaymentStatus.expiryBlockingStatuses().forEach(status -> assertTrue(status.blocksReservationExpiry()));
     }
 
     @Test

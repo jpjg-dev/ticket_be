@@ -465,7 +465,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         paymentIds.add(ready.getId());
         int totalAmountWithVat = amountWithVat(ready.getAmount());
         CountDownLatch startLatch = new CountDownLatch(1);
-        CountDownLatch confirmReachedPg = new CountDownLatch(1);
+        CountDownLatch confirmReachedPg = new CountDownLatch(2);
         CountDownLatch releasePg = new CountDownLatch(1);
 
         when(paymentGateway.confirm(anyString(), anyString(), anyInt(), anyString()))
@@ -496,7 +496,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
             });
 
             startLatch.countDown();
-            assertTrue(confirmReachedPg.await(10, TimeUnit.SECONDS), "첫 승인 요청이 PG 호출 지점까지 진입해야 합니다.");
+            assertTrue(confirmReachedPg.await(10, TimeUnit.SECONDS), "두 승인 요청이 PG 호출 지점까지 진입해야 합니다.");
             releasePg.countDown();
 
             assertEquals(PaymentStatus.APPROVED, first.get(10, TimeUnit.SECONDS).getStatus());

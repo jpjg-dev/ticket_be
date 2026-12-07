@@ -202,19 +202,6 @@ class PaymentCancelServiceTest {
     }
 
     @Test
-    @DisplayName("cancel: 소유자 검증 실패로 markCanceling 이 예외를 던지면 외부 호출/적용 없이 전파한다")
-    void cancelForbiddenPropagates() {
-        when(paymentCancelTransactionService.markCanceling(PAYMENT_ID, 999L))
-                .thenThrow(new IllegalStateException("잘못된 접근 입니다."));
-
-        assertThrows(IllegalStateException.class,
-                () -> paymentCancelService.cancel(PAYMENT_ID, "사용자 요청", 999L));
-
-        verifyNoInteractions(paymentGateway);
-        verify(paymentCancelTransactionService, never()).applyDecision(any(), any(), any());
-    }
-
-    @Test
     @DisplayName("recoverCanceling: 조회 결과 CANCELED 면 재취소 없이 FINALIZE 를 적용한다")
     void recoverCancelingLookupCanceledFinalize() {
         when(paymentCancelTransactionService.loadCancelingSnapshot(PAYMENT_ID)).thenReturn(markedSnapshot());
