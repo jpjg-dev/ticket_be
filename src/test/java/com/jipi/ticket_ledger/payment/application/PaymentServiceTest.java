@@ -64,10 +64,14 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class PaymentServiceTest {
+
+    @Mock
+    private com.jipi.ticket_ledger.payment.application.recovery.PaymentRecoveryService paymentRecoveryService;
 
     @Mock
     private PaymentRepository paymentRepository;
@@ -132,7 +136,8 @@ class PaymentServiceTest {
                 reservationGroupId -> "reservation-group-" + reservationGroupId + "-test",
                 clock
         );
-        paymentService = new PaymentService(paymentPreparationService, paymentQueryService, paymentConfirmService, cancelService);
+        paymentService = new PaymentService(paymentPreparationService, paymentQueryService, paymentConfirmService, cancelService,
+                paymentRecoveryService);
     }
 
     @Test
@@ -441,6 +446,18 @@ class PaymentServiceTest {
         assertEquals(SeatStatus.AVAILABLE, reservation.getSeat().getStatus());
         assertTrue(output.getOut().contains("event=" + LogEvents.PAYMENT_CANCEL_START));
         assertTrue(output.getOut().contains("event=" + LogEvents.PAYMENT_CANCEL_SUCCESS));
+    }
+
+    @Test
+    @DisplayName("confirmPaymentResult: 소유자가 아니면 403 이 먼저고, 승인 PG 호출·실패 후 동기 재조회를 타지 않는다")
+    void confirmRejectsNonOwnerBeforeReconcile() {
+        when(paymentRepository.findOwnerUserIdByOrderId("order-owner")).thenReturn(Optional.of(OWNER_ID));
+
+        assertThrows(ForbiddenAccessException.class,
+                () -> paymentService.confirmPaymentResult("pay-key-owner", "order-owner", 11000, 999L));
+
+        verify(paymentGateway, never()).confirm(anyString(), anyString(), anyInt(), anyString());
+        verifyNoInteractions(paymentRecoveryService);
     }
 
     @Test
