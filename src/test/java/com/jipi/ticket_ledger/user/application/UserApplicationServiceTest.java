@@ -46,8 +46,8 @@ class UserApplicationServiceTest {
     private static final List<com.jipi.ticket_ledger.payment.domain.PaymentStatus> MYPAGE_PAYMENT_STATUSES = List.of(
             com.jipi.ticket_ledger.payment.domain.PaymentStatus.APPROVED,
             com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELING,
-            com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCEL_REVIEW,
-            com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELED
+            com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCELED,
+            com.jipi.ticket_ledger.payment.domain.PaymentStatus.CANCEL_REVIEW
     );
 
     @Mock
