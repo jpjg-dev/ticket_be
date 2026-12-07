@@ -90,6 +90,19 @@ class ReservationGroupTest {
         assertEquals(SeatStatus.BOOKED, seat.getStatus());
     }
 
+    @Test
+    @DisplayName("관대한 만료: 보류가 온전하면 건너뜀 없음(false), 이미 만료된 예약이 있으면 건너뛰고 true 로 알린다(호출자 log.error)")
+    void expireWithSkippingBrokenReportsSkips() {
+        ReservationGroup intact = newGroup();
+        assertEquals(false, intact.expireWithSkippingBroken(List.of(new Reservation(heldSeat(), intact, NOW))));
+
+        ReservationGroup drifted = newGroup();
+        Reservation alreadyExpired = new Reservation(heldSeat(), drifted, NOW);
+        alreadyExpired.expire();
+        assertEquals(true, drifted.expireWithSkippingBroken(List.of(alreadyExpired)));
+        assertEquals(ReservationGroupStatus.EXPIRED, drifted.getStatus());
+    }
+
     private static ReservationGroup newGroup() {
         return new ReservationGroup(new User("user@test.com", "password", "테스터", NOW), NOW, NOW.plusSeconds(300));
     }
