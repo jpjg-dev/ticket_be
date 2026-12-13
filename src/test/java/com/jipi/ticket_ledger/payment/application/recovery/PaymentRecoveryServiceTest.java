@@ -50,10 +50,11 @@ class PaymentRecoveryServiceTest {
     private final PaymentRecoveryMetrics metrics = mock(PaymentRecoveryMetrics.class);
     private final PaymentRecoveryService service = new PaymentRecoveryService(
             paymentRepository, paymentGateway, paymentGatewayCircuitState, transactionService, paymentCancelService, metrics,
+            new PaymentRecoverySchedulerProperties(60_000L, 20, 60_000L, Duration.ofMinutes(30)),
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     private RecoverySnapshot snapshot(boolean held) {
-        return new RecoverySnapshot(PAYMENT_ID, "order-1", 11000, "KRW", held);
+        return new RecoverySnapshot(PAYMENT_ID, "order-1", "pay-key-1", NOW, 11000, "KRW", held);
     }
 
     private TossPaymentLookupResponse lookup(String status, String orderId) {
@@ -65,7 +66,7 @@ class PaymentRecoveryServiceTest {
     void recoverRefundThenApply() {
         TossPaymentLookupResponse lookup = lookup("DONE", "order-1");
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(false));
-        when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(lookup);
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1")).thenReturn(lookup);
         when(transactionService.applyDecision(eq(PAYMENT_ID), any(), eq(lookup)))
                 .thenReturn(RecoveryOutcome.REFUNDED_FAILED);
 
@@ -82,7 +83,7 @@ class PaymentRecoveryServiceTest {
     @DisplayName("recover REFUND_THEN_FAIL: cancel 실패 시 applyDecision 미호출 + REFUND_PENDING + 환불실패 기록")
     void recoverRefundFailsKeepsConfirming() {
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(false));
-        when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(lookup("DONE", "order-1"));
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1")).thenReturn(lookup("DONE", "order-1"));
         when(paymentGateway.cancel(anyString(), anyString(), anyString(), anyString()))
                 .thenThrow(new PaymentGatewayException("timeout"));
 
@@ -98,7 +99,7 @@ class PaymentRecoveryServiceTest {
     void recoverApproveNoCancel() {
         TossPaymentLookupResponse lookup = lookup("DONE", "order-1");
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(true));
-        when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(lookup);
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1")).thenReturn(lookup);
         when(transactionService.applyDecision(eq(PAYMENT_ID), any(), eq(lookup)))
                 .thenReturn(RecoveryOutcome.APPROVED);
 
@@ -112,7 +113,9 @@ class PaymentRecoveryServiceTest {
     @Test
     @DisplayName("recover HOLD_MANUAL: cancel/applyDecision 없이 사유와 함께 holdForReview 로 격리하고 held_manual 을 1회 기록한다")
     void recoverHoldManual() {
-        when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(true));
+        // 주문 불일치 격리는 저장된 결제키가 없는 기존 행(orderId 조회)에만 남는다(#105).
+        when(transactionService.loadRecoverySnapshot(PAYMENT_ID))
+                .thenReturn(new RecoverySnapshot(PAYMENT_ID, "order-1", null, NOW, 11000, "KRW", true));
         when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(lookup("DONE", "other-order"));
         when(transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.ORDER_ID_MISMATCH)).thenReturn(true);
 
@@ -129,7 +132,7 @@ class PaymentRecoveryServiceTest {
     @DisplayName("recover HOLD_MANUAL: 락 후 이미 CONFIRMING 이 아니면(경합) NOOP 이며 held_manual 을 기록하지 않는다")
     void recoverHoldManualRaceIsNoop() {
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(true));
-        when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(lookup("NEW_UNKNOWN_STATUS", "order-1"));
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1")).thenReturn(lookup("NEW_UNKNOWN_STATUS", "order-1"));
         when(transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.UNKNOWN_PG_STATUS)).thenReturn(false);
 
         RecoveryOutcome outcome = service.recover(PAYMENT_ID);
@@ -143,7 +146,7 @@ class PaymentRecoveryServiceTest {
     @DisplayName("recover PG 처리 중: CONFIRMING을 유지하고 applyDecision을 호출하지 않는다")
     void recoverPgProcessingKeepsConfirming() {
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(true));
-        when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(lookup("IN_PROGRESS", "order-1"));
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1")).thenReturn(lookup("IN_PROGRESS", "order-1"));
 
         RecoveryOutcome outcome = service.recover(PAYMENT_ID);
 
@@ -158,7 +161,7 @@ class PaymentRecoveryServiceTest {
     void recoverSelfHealsAfterRefundCrash() {
         TossPaymentLookupResponse canceledLookup = lookup("CANCELED", "order-1");
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(false));
-        when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(canceledLookup);
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1")).thenReturn(canceledLookup);
         when(transactionService.applyDecision(eq(PAYMENT_ID), any(), eq(canceledLookup)))
                 .thenReturn(RecoveryOutcome.FAILED_RELEASED);
 
@@ -198,7 +201,7 @@ class PaymentRecoveryServiceTest {
     void batchLookupFailsCountsFailed() {
         when(paymentRepository.findStaleConfirmingIds(any(), anyLong(), any())).thenReturn(List.of(PAYMENT_ID));
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(true));
-        when(paymentGateway.getPaymentByOrderId("order-1")).thenThrow(new PaymentGatewayException("timeout"));
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1")).thenThrow(new PaymentGatewayException("timeout"));
 
         int recovered = service.reconcileStaleConfirmingPayments(Duration.ZERO, 20);
 
@@ -289,10 +292,10 @@ class PaymentRecoveryServiceTest {
         Payment payment = confirmingPayment("order-1");
         when(paymentRepository.findByOrderId("order-1")).thenReturn(Optional.of(payment));
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(true));
-        when(paymentGateway.getPaymentByOrderId("order-1")).thenThrow(new PaymentGatewayException("timeout"));
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1")).thenThrow(new PaymentGatewayException("timeout"));
 
         PaymentRecoveryService.SyncReconcileResult result =
-                service.reconcileConfirmingPaymentByOrderId("order-1");
+                service.reconcileConfirmingPaymentByOrderId("order-1", false);
 
         assertTrue(result.handled());
     }
@@ -303,12 +306,12 @@ class PaymentRecoveryServiceTest {
         Payment payment = confirmingPayment("order-1");
         when(paymentRepository.findByOrderId("order-1")).thenReturn(Optional.of(payment));
         when(transactionService.loadRecoverySnapshot(PAYMENT_ID)).thenReturn(snapshot(false));
-        when(paymentGateway.getPaymentByOrderId("order-1")).thenReturn(lookup("DONE", "order-1"));
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-1")).thenReturn(lookup("DONE", "order-1"));
         when(paymentGateway.cancel(anyString(), anyString(), anyString(), anyString()))
                 .thenThrow(new PaymentGatewayException("timeout"));
 
         PaymentRecoveryService.SyncReconcileResult result =
-                service.reconcileConfirmingPaymentByOrderId("order-1");
+                service.reconcileConfirmingPaymentByOrderId("order-1", false);
 
         assertTrue(result.handled());
     }
@@ -320,23 +323,24 @@ class PaymentRecoveryServiceTest {
         when(paymentRepository.findByOrderId("order-1")).thenReturn(Optional.of(payment));
 
         PaymentRecoveryService.SyncReconcileResult result =
-                service.reconcileConfirmingPaymentByOrderId("order-1");
+                service.reconcileConfirmingPaymentByOrderId("order-1", false);
 
         assertFalse(result.handled());
         verify(transactionService, never()).loadRecoverySnapshot(any());
         verify(paymentGateway, never()).getPaymentByOrderId(anyString());
+        verify(paymentGateway, never()).getPaymentByPaymentKey(anyString());
     }
 
     private Payment confirmingPayment(String orderId) {
         Payment payment = new Payment(newGroup(), 10000, NOW, orderId, "KRW");
-        payment.confirming(java.time.Instant.now());
+        payment.confirming("pay-key-1", java.time.Instant.now());
         ReflectionTestUtils.setField(payment, "id", PAYMENT_ID);
         return payment;
     }
 
     private Payment approvedPayment(String orderId) {
         Payment payment = new Payment(newGroup(), 10000, NOW, orderId, "KRW");
-        payment.confirming(java.time.Instant.now());
+        payment.confirming("pay-key-1", java.time.Instant.now());
         payment.approve("pay-key-1", "CARD", "DONE", java.time.Instant.now());
         ReflectionTestUtils.setField(payment, "id", PAYMENT_ID);
         return payment;

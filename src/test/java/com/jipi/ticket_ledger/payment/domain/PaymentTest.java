@@ -28,7 +28,7 @@ class PaymentTest {
                 NOW.plusSeconds(300)
         );
         Payment payment = new Payment(group, 10000, NOW, "order-cancel-guard", "KRW");
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         payment.approve("pay-key", "CARD", "DONE", NOW);
         return payment;
     }
@@ -73,17 +73,32 @@ class PaymentTest {
     void confirmingRejectsNullWithoutMutation() {
         Payment payment = readyPayment();
 
-        assertThrows(NullPointerException.class, () -> payment.confirming(null));
+        assertThrows(NullPointerException.class, () -> payment.confirming("pay-key", null));
 
         assertEquals(PaymentStatus.READY, payment.getStatus());
         assertNull(payment.getConfirmingAt());
     }
 
     @Test
+    @DisplayName("#105 confirming: 요청한 결제키를 저장하고, 검증 전이라 payment_key 는 비워 둔다. 빈 키는 거절한다")
+    void confirmingStoresRequestedKeyOnly() {
+        Payment payment = readyPayment();
+
+        assertThrows(IllegalArgumentException.class, () -> payment.confirming(null, NOW));
+        assertThrows(IllegalArgumentException.class, () -> payment.confirming(" ", NOW));
+        assertEquals(PaymentStatus.READY, payment.getStatus());
+
+        payment.confirming("requested-key", NOW);
+
+        assertEquals("requested-key", payment.getRequestedPaymentKey());
+        assertNull(payment.getPaymentKey());
+    }
+
+    @Test
     @DisplayName("approve: null 시각이면 CONFIRMING 상태와 PG 필드를 변경하지 않는다")
     void approveRejectsNullWithoutMutation() {
         Payment payment = readyPayment();
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
 
         assertThrows(NullPointerException.class, () -> payment.approve("pay-key", "CARD", "DONE", null));
 
@@ -206,7 +221,7 @@ class PaymentTest {
 
     private Payment confirmingPayment() {
         Payment payment = readyPayment();
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         return payment;
     }
 

@@ -53,6 +53,8 @@ public class PaymentRecoveryTransactionService {
         return new RecoverySnapshot(
                 payment.getId(),
                 payment.getOrderId(),
+                payment.getRequestedPaymentKey(),
+                payment.getConfirmingAt(),
                 payment.totalAmountWithVat(),
                 payment.getCurrency(),
                 reservationHeld
@@ -80,6 +82,8 @@ public class PaymentRecoveryTransactionService {
     /**
      * (4) write 트랜잭션에서 행 락을 다시 잡고 결정을 적용한다.
      * 환불 호출은 이미 외부에서 끝난 상태로 진입한다(REFUND_THEN_FAIL 은 여기서 실패 처리만).
+     *
+     * @param lookup PG 조회 결과. PG 에 존재하지 않는 결제로 확정된 FAIL 은 조회 결과가 없어 null 이다.
      */
     @Transactional
     public RecoveryOutcome applyDecision(Long paymentId, RecoveryDecision decision, PaymentGatewayPayment lookup) {
@@ -109,7 +113,7 @@ public class PaymentRecoveryTransactionService {
             case FAIL -> {
                 failAndRelease(payment, reservations);
                 log.warn("Failed CONFIRMING payment after PG lookup. paymentId={} orderId={} pgStatus={}",
-                        payment.getId(), payment.getOrderId(), lookup.status());
+                        payment.getId(), payment.getOrderId(), lookup == null ? "NOT_FOUND" : lookup.status());
                 return RecoveryOutcome.FAILED_RELEASED;
             }
             case REFUND_THEN_FAIL -> {

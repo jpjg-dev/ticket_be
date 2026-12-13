@@ -10,6 +10,8 @@ import com.jipi.ticket_ledger.user.domain.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -24,6 +26,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -105,6 +108,21 @@ class ReservationControllerTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string("Retry-After", "1"))
                 .andExpect(jsonPath("$.code").value("SEAT_LOCK_TEMPORARILY_UNAVAILABLE"));
+    }
+
+    @ParameterizedTest(name = "seatIds={0}")
+    @ValueSource(strings = {"[null,1]", "[1,null]", "[null]", "[0]", "[-1]", "[1,-5]"})
+    @DisplayName("#104 좌석 ID 원소가 null 이거나 1 미만이면 서비스에 들어가지 않고 400 으로 끝난다")
+    void createReservationRejectsInvalidSeatIdElement(String seatIds) throws Exception {
+        mockMvc.perform(post("/api/v1/reservations")
+                        .with(authenticationPrincipal(1L))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scheduleId\":5,\"seatIds\":" + seatIds + "}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"))
+                .andExpect(jsonPath("$.message").value("좌석 ID가 올바르지 않습니다."));
+
+        verifyNoInteractions(reservationCommandService);
     }
 
     private record CreateReservationRequestFixture(Long scheduleId, String queueToken, List<Long> seatIds) {

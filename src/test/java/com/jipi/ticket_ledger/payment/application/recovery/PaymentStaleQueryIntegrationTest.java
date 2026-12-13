@@ -146,14 +146,14 @@ class PaymentStaleQueryIntegrationTest extends PostgresTestContainerSupport {
 
     private Payment confirming(Instant confirmingAt) {
         Payment payment = newPayment(confirmingAt);
-        payment.confirming(confirmingAt);
+        payment.confirming("pay-key", confirmingAt);
         entityManager.persist(payment);
         return payment;
     }
 
     private Payment approved(Instant at) {
         Payment payment = newPayment(at);
-        payment.confirming(at);
+        payment.confirming("pay-key", at);
         payment.approve("pay-key-" + sequence.get(), "CARD", "DONE", at);
         payment.getReservationGroup().confirm();
         entityManager.persist(payment);
@@ -162,7 +162,7 @@ class PaymentStaleQueryIntegrationTest extends PostgresTestContainerSupport {
 
     private Payment canceling(Instant cancelingAt) {
         Payment payment = newPayment(cancelingAt.minusSeconds(60));
-        payment.confirming(cancelingAt.minusSeconds(60));
+        payment.confirming("pay-key", cancelingAt.minusSeconds(60));
         payment.approve("pay-key-" + sequence.get(), "CARD", "DONE", cancelingAt.minusSeconds(30));
         payment.getReservationGroup().confirm();
         payment.startCanceling(cancelingAt);

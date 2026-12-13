@@ -6,6 +6,7 @@ import com.jipi.ticket_ledger.reservation.application.lock.SeatLockInfrastructur
 import com.jipi.ticket_ledger.reservation.application.lock.SeatLockPolicyProperties;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -18,16 +19,20 @@ import org.redisson.client.RedisConnectionException;
 import org.redisson.client.RedisException;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -66,8 +71,6 @@ class RedisSeatLockManagerTest {
         when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
         when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
         when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
-        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
-        when(seat20Lock.isHeldByCurrentThread()).thenReturn(true);
 
         SeatLockHandle handle = seatLockManager.acquire(List.of(20L, 10L, 20L));
         handle.close();
@@ -79,9 +82,7 @@ class RedisSeatLockManagerTest {
         acquisitionOrder.verify(seat20Lock).tryLock(0, TimeUnit.MILLISECONDS);
 
         InOrder releaseOrder = inOrder(seat20Lock, seat10Lock);
-        releaseOrder.verify(seat20Lock).isHeldByCurrentThread();
         releaseOrder.verify(seat20Lock).unlock();
-        releaseOrder.verify(seat10Lock).isHeldByCurrentThread();
         releaseOrder.verify(seat10Lock).unlock();
     }
 
@@ -114,7 +115,6 @@ class RedisSeatLockManagerTest {
         when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
         when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS))
                 .thenThrow(new RedisConnectionException("redis down"));
-        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
 
         assertThrows(
                 SeatLockInfrastructureException.class,
@@ -130,7 +130,6 @@ class RedisSeatLockManagerTest {
         when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
         when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS))
                 .thenThrow(new IllegalStateException("wrapped redis failure"));
-        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
 
         assertThrows(
                 SeatLockInfrastructureException.class,
@@ -145,7 +144,6 @@ class RedisSeatLockManagerTest {
         when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
         when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
         when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(false);
-        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
         org.mockito.Mockito.doThrow(new RedisConnectionException("unlock response lost"))
                 .when(seat10Lock).unlock();
 
@@ -161,7 +159,6 @@ class RedisSeatLockManagerTest {
         when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
         when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
         when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenThrow(new InterruptedException("shutdown"));
-        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
         AtomicBoolean interruptedDuringUnlock = new AtomicBoolean(true);
         doAnswer(invocation -> {
             interruptedDuringUnlock.set(Thread.currentThread().isInterrupted());
@@ -208,7 +205,6 @@ class RedisSeatLockManagerTest {
             Thread.currentThread().interrupt();
             throw new RedisException(new InterruptedException("shutdown"));
         });
-        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
         AtomicBoolean interruptedDuringUnlock = new AtomicBoolean(true);
         doAnswer(invocation -> {
             interruptedDuringUnlock.set(Thread.currentThread().isInterrupted());
@@ -234,7 +230,6 @@ class RedisSeatLockManagerTest {
         when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
         when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
         when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenThrow(new InterruptedException("shutdown"));
-        when(seat10Lock.isHeldByCurrentThread()).thenReturn(true);
         org.mockito.Mockito.doThrow(new RedisConnectionException("unlock response lost"))
                 .when(seat10Lock).unlock();
 
@@ -268,5 +263,75 @@ class RedisSeatLockManagerTest {
 
         assertInstanceOf(CallNotPermittedException.class, result.getCause());
         verifyNoInteractions(redissonClient);
+    }
+
+    @Test
+    void invalidSeatIdsAreRejectedOutsideTheCircuitAndNeverOpenIt() {
+        // #104 [null,1] 5건이 좌석 락 회로를 열어 모든 예매를 503 으로 만들던 문제. 운영 설정(10회 중 최소 5회, 50%)과 같은 회로를 쓴다.
+        CircuitBreaker circuit = CircuitBreaker.of("seat-lock-input-test", CircuitBreakerConfig.custom()
+                .slidingWindowSize(10)
+                .minimumNumberOfCalls(5)
+                .failureRateThreshold(50)
+                .build());
+        RedisSeatLockManager manager = new RedisSeatLockManager(
+                redissonClient, circuit, new SeatLockPolicyProperties(Duration.ZERO, Duration.ofSeconds(30)));
+
+        for (int i = 0; i < 10; i++) {
+            IllegalArgumentException rejected = assertThrows(IllegalArgumentException.class,
+                    () -> manager.acquire(Arrays.asList(null, 1L)));
+            assertEquals("좌석 ID가 올바르지 않습니다.", rejected.getMessage());
+        }
+
+        assertEquals(CircuitBreaker.State.CLOSED, circuit.getState());
+        assertEquals(0, circuit.getMetrics().getNumberOfBufferedCalls());
+        verifyNoInteractions(redissonClient);
+    }
+
+    @Test
+    void nullSeatIdListIsRejectedOutsideTheCircuit() {
+        assertThrows(IllegalArgumentException.class, () -> seatLockManager.acquire(null));
+        verifyNoInteractions(redissonClient);
+    }
+
+    @Test
+    void unlocksEverySeatEvenWhenOwnershipCheckWouldFail() throws InterruptedException {
+        // #106 소유 확인(isHeldByCurrentThread)이 Redis 오류로 실패하면 unlock 을 부르지 않아 watchdog 이 락을 계속 갱신했다.
+        // 해제는 사전 확인 결과와 무관하게 항상 unlock 을 불러야 한다.
+        when(redissonClient.getLock("ticketledger:lock:seat:10")).thenReturn(seat10Lock);
+        when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
+        when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
+        when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
+        lenient().when(seat10Lock.isHeldByCurrentThread()).thenThrow(new RedisConnectionException("redis down"));
+        lenient().when(seat20Lock.isHeldByCurrentThread()).thenThrow(new RedisConnectionException("redis down"));
+
+        seatLockManager.acquire(List.of(10L, 20L)).close();
+
+        verify(seat20Lock).unlock();
+        verify(seat10Lock).unlock();
+    }
+
+    @Test
+    void treatsAlreadyLostOwnershipAsReleased() throws InterruptedException {
+        // 락을 이미 잃었으면 풀 것이 없다. 인프라 실패(503)가 아니라 좌석 경합으로 끝나야 한다.
+        when(redissonClient.getLock("ticketledger:lock:seat:10")).thenReturn(seat10Lock);
+        when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
+        when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
+        when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(false);
+        doThrow(new IllegalMonitorStateException("not locked by current thread")).when(seat10Lock).unlock();
+
+        assertThrows(SeatLockBusyException.class, () -> seatLockManager.acquire(List.of(10L, 20L)));
+    }
+
+    @Test
+    void keepsReleasingRemainingSeatsWhenOneUnlockFails() throws InterruptedException {
+        when(redissonClient.getLock("ticketledger:lock:seat:10")).thenReturn(seat10Lock);
+        when(redissonClient.getLock("ticketledger:lock:seat:20")).thenReturn(seat20Lock);
+        when(seat10Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
+        when(seat20Lock.tryLock(0, TimeUnit.MILLISECONDS)).thenReturn(true);
+        doThrow(new RedisConnectionException("redis down")).when(seat20Lock).unlock();
+
+        seatLockManager.acquire(List.of(10L, 20L)).close();
+
+        verify(seat10Lock).unlock();
     }
 }

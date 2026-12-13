@@ -25,7 +25,12 @@ class RecoveryPolicyTest {
     private static final Instant NOW = Instant.parse("2026-01-01T00:00:00Z");
 
     private RecoverySnapshot snapshot(boolean held) {
-        return new RecoverySnapshot(1L, "order-1", 11000, "KRW", held);
+        return new RecoverySnapshot(1L, "order-1", "pay-key-1", NOW, 11000, "KRW", held);
+    }
+
+    // V14 전에 CONFIRMING 이 된 행: 승인 요청에 쓴 결제키가 저장돼 있지 않다.
+    private RecoverySnapshot legacySnapshot() {
+        return new RecoverySnapshot(1L, "order-1", null, NOW, 11000, "KRW", true);
     }
 
     private TossPaymentLookupResponse lookup(String status, String orderId, Integer amount, String currency) {
@@ -83,11 +88,34 @@ class RecoveryPolicyTest {
     }
 
     @Test
-    @DisplayName("decide: DONE + orderId 불일치 → HOLD_MANUAL")
+    @DisplayName("decide: 저장된 결제키가 없는 기존 행의 DONE + orderId 불일치 → HOLD_MANUAL")
     void doneOrderIdMismatchHoldManual() {
-        RecoveryDecision decision = RecoveryPolicy.decide(snapshot(true), lookup("DONE", "other-order", 11000, "KRW"));
+        RecoveryDecision decision = RecoveryPolicy.decide(legacySnapshot(), lookup("DONE", "other-order", 11000, "KRW"));
 
         assertEquals(RecoveryAction.HOLD_MANUAL, decision.action());
+    }
+
+    @Test
+    @DisplayName("#105 decide: 저장된 결제키가 다른 주문의 결제면 PG 상태·좌석과 무관하게 FAIL(환불 사유 없음)")
+    void anotherOrdersPaymentFailsWithoutRefund() {
+        for (String status : List.of("DONE", "IN_PROGRESS", "CANCELED", "NEW_UNKNOWN_STATUS")) {
+            for (boolean held : List.of(true, false)) {
+                assertEquals(RecoveryDecision.fail(),
+                        RecoveryPolicy.decide(snapshot(held), lookup(status, "other-order", 11000, "KRW")), status + "/" + held);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("#105 decide: PG 가 요청한 키가 아닌 결제를 돌려주거나 주문번호가 없으면 다른 주문으로 단정하지 않고 격리한다")
+    void unexplainedMismatchIsNotTreatedAsAnotherOrder() {
+        TossPaymentLookupResponse differentKey =
+                new TossPaymentLookupResponse("pay-key-other", "other-order", "DONE", "CARD", 11000, "KRW");
+
+        assertEquals(PaymentReviewReason.ORDER_ID_MISMATCH,
+                RecoveryPolicy.decide(snapshot(true), differentKey).reviewReason());
+        assertEquals(PaymentReviewReason.ORDER_ID_MISMATCH,
+                RecoveryPolicy.decide(snapshot(true), lookup("DONE", null, 11000, "KRW")).reviewReason());
     }
 
     @Test
@@ -127,7 +155,7 @@ class RecoveryPolicyTest {
 
         boolean held = group.isSeatHoldIntact(List.of(reservation));
         RecoveryDecision decision = RecoveryPolicy.decide(
-                new RecoverySnapshot(1L, "order-1", 11000, "KRW", held), lookup("DONE", "order-1", 11000, "KRW"));
+                new RecoverySnapshot(1L, "order-1", "pay-key-1", NOW, 11000, "KRW", held), lookup("DONE", "order-1", 11000, "KRW"));
 
         assertTrue(held);
         assertEquals(RecoveryAction.APPROVE, decision.action());
@@ -143,9 +171,9 @@ class RecoveryPolicyTest {
     }
 
     @Test
-    @DisplayName("decide: DONE + orderId 불일치 HOLD_MANUAL 은 ORDER_ID_MISMATCH 사유를 싣는다")
+    @DisplayName("decide: 저장된 결제키가 없는 기존 행의 DONE + orderId 불일치 HOLD_MANUAL 은 ORDER_ID_MISMATCH 사유를 싣는다")
     void orderIdMismatchCarriesReviewReason() {
-        RecoveryDecision decision = RecoveryPolicy.decide(snapshot(true), lookup("DONE", "other-order", 11000, "KRW"));
+        RecoveryDecision decision = RecoveryPolicy.decide(legacySnapshot(), lookup("DONE", "other-order", 11000, "KRW"));
 
         assertEquals(RecoveryAction.HOLD_MANUAL, decision.action());
         assertEquals(PaymentReviewReason.ORDER_ID_MISMATCH, decision.reviewReason());

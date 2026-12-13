@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
@@ -36,6 +37,7 @@ public class PaymentCancelTransactionService {
     private final PaymentRepository paymentRepository;
     private final ReservationRepository reservationRepository;
     private final PaymentEventOutbox paymentEventOutbox;
+    private final RefundDeadlinePolicy refundDeadlinePolicy;
     private final Clock clock;
 
     /**
@@ -44,6 +46,7 @@ public class PaymentCancelTransactionService {
      *   <li>소유자 불일치 → throw(무쓰기, {@link ForbiddenAccessException} → 403)</li>
      *   <li>CANCELED → 멱등 종료 신호 스냅샷 반환(외부 호출 불필요)</li>
      *   <li>paymentKey blank → throw</li>
+     *   <li>APPROVED + 환불 마감 뒤 → throw(무쓰기, {@link RefundDeadlinePolicy})</li>
      *   <li>APPROVED → startCanceling 후 스냅샷 반환</li>
      *   <li>CANCELING(재진입) → 마킹 없이 스냅샷 반환</li>
      *   <li>그 외(READY/FAILED 등) → throw</li>
@@ -79,7 +82,9 @@ public class PaymentCancelTransactionService {
         }
 
         if (payment.getStatus() == PaymentStatus.APPROVED) {
-            payment.startCanceling(clock.instant());
+            Instant now = clock.instant();
+            rejectAfterRefundDeadline(payment, reservationGroupId, now);
+            payment.startCanceling(now);
             return toSnapshot(payment, reservationGroupId, ownerUserId);
         }
 
@@ -92,6 +97,18 @@ public class PaymentCancelTransactionService {
                 LogEvents.PAYMENT_CANCEL_REJECT, payment.getOrderId(), payment.getId(), reservationGroupId,
                 "INVALID_PAYMENT_STATUS", PaymentLogFormatter.maskPaymentKey(payment.getPaymentKey()));
         throw new IllegalStateException("승인된 결제만 취소할 수 있습니다.");
+    }
+
+    private void rejectAfterRefundDeadline(Payment payment, Long reservationGroupId, Instant now) {
+        // 한 예매 그룹의 좌석은 모두 같은 회차다(ReservationCreationPolicy).
+        LocalDateTime showStartAt = ReservationRepository.requireWithSeat(reservationRepository, reservationGroupId)
+                .getFirst().getSeat().getSchedule().getStartAt();
+        if (refundDeadlinePolicy.isClosed(showStartAt, now)) {
+            log.warn("event={} orderId={} paymentId={} reservationGroupId={} reason={} showStartAt={}",
+                    LogEvents.PAYMENT_CANCEL_REJECT, payment.getOrderId(), payment.getId(), reservationGroupId,
+                    "REFUND_DEADLINE_PASSED", showStartAt);
+            throw new IllegalStateException(refundDeadlinePolicy.rejectionMessage());
+        }
     }
 
     /**

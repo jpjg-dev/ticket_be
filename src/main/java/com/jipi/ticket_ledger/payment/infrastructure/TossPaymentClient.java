@@ -1,10 +1,12 @@
 package com.jipi.ticket_ledger.payment.infrastructure;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jipi.ticket_ledger.global.log.LogEvents;
 import com.jipi.ticket_ledger.global.log.PaymentLogFormatter;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGateway;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayException;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
+import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPaymentNotFoundException;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayRejectedException;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayTransaction;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayTemporarilyUnavailableException;
@@ -22,6 +24,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -34,6 +37,8 @@ import java.util.function.Supplier;
 @Component
 @Slf4j
 public class TossPaymentClient implements PaymentGateway {
+    private static final String PAYMENT_NOT_FOUND_CODE = "NOT_FOUND_PAYMENT";
+    private static final ObjectMapper ERROR_BODY_MAPPER = new ObjectMapper();
     private static final DateTimeFormatter TRANSACTION_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
     private final RestClient restClient;
     // 거래 조회는 Toss 문서상 최대 60초가 걸려 일반 호출(read-timeout 5s)과 다른 타임아웃의 클라이언트를 쓴다(#101).
@@ -185,6 +190,9 @@ public class TossPaymentClient implements PaymentGateway {
             logFailure(operation, orderId, paymentKey, idempotencyKey, "HTTP_ERROR",
                     String.valueOf(httpError.getStatusCode().value()), httpError, false);
             int status = httpError.getStatusCode().value();
+            if (isPaymentNotFound(httpError)) {
+                throw new PaymentGatewayPaymentNotFoundException("PG에 존재하지 않는 결제입니다.", httpError);
+            }
             if (status < 500 && status != 408 && status != 429) {
                 throw new PaymentGatewayRejectedException("PG가 요청을 거절했습니다.", httpError);
             }
@@ -193,6 +201,20 @@ public class TossPaymentClient implements PaymentGateway {
             // 분류하지 못한 통신 예외.
             logFailure(operation, orderId, paymentKey, idempotencyKey, "OTHER", "N/A", other, true);
             throw new PaymentGatewayException("PG 호출에 실패했습니다.", other);
+        }
+    }
+
+    // Toss 에러 코드 문서(결제 승인·결제 조회): 404 NOT_FOUND_PAYMENT "존재하지 않는 결제 정보 입니다."
+    // 상태코드와 코드가 모두 맞을 때만 확정으로 본다. 404 라도 NOT_FOUND 나 본문 없는 응답은 결과 불명이다.
+    private static boolean isPaymentNotFound(RestClientResponseException httpError) {
+        if (httpError.getStatusCode().value() != 404) {
+            return false;
+        }
+        try {
+            return PAYMENT_NOT_FOUND_CODE.equals(
+                    ERROR_BODY_MAPPER.readTree(httpError.getResponseBodyAsByteArray()).path("code").asText());
+        } catch (IOException unreadable) {
+            return false;
         }
     }
 

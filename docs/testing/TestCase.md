@@ -138,7 +138,12 @@
 - [x] 승인 회로가 OPEN이면 `READY`를 `CONFIRMING`으로 바꾸기 전에 `503`으로 거절합니다.
 - [x] 승인 permit 획득 후 결과가 불명이면 `CONFIRMING`을 유지해 보정 대상으로 남깁니다.
 - [x] PG 일반 4xx 거절은 Circuit Breaker 실패율에 포함하지 않습니다.
-- [x] PG 조회 orderId 불일치·알 수 없는 상태면 `CONFIRM_REVIEW`로 격리하고 좌석 `HELD`를 유지하며, 다음 보정 주기에는 PG를 다시 조회하지 않습니다.
+- [x] #105 존재하지 않는 `paymentKey`(승인·조회 모두 404 `NOT_FOUND_PAYMENT`)면 `FAILED`로 끝내고 좌석을 풉니다.
+- [x] #105 다른 주문의 `paymentKey`면 우리 결제만 `FAILED`로 끝내고 그 결제는 취소·환불하지 않습니다.
+- [x] #105 `CONFIRMING` 재진입은 같은 `paymentKey`만 허용하고, 다른 키는 PG 호출 없이 `409`입니다.
+- [x] #105 `..`, `/`, `%`, 제어문자처럼 조회 주소를 바꾸거나 저장할 수 없는 결제키는 `400`입니다.
+- [x] #105 승인 타임아웃 뒤 조회 404는 40분이 지난 뒤에만 `FAILED`로 끝내고, 인증 오류·429·5xx·타임아웃·해석할 수 없는 404는 계속 `CONFIRMING`입니다.
+- [x] 저장된 결제키가 없는 기존 행의 PG 조회 orderId 불일치·알 수 없는 상태면 `CONFIRM_REVIEW`로 격리하고 좌석 `HELD`를 유지하며, 다음 보정 주기에는 PG를 다시 조회하지 않습니다.
 
 실패 케이스:
 
@@ -170,6 +175,8 @@
 - [x] 이미 `CANCELED`인 결제는 멱등하게 `CANCELED`를 반환합니다.
 - [x] `APPROVED`/`CANCELING`이 아니면 `IllegalStateException`을 반환합니다.
 - [x] `paymentKey`가 없으면 `IllegalStateException`을 반환합니다.
+- [x] #107 공연 시작 5분 1초 전이면 취소하고, 정확히 5분 전부터 시작 뒤까지는 PG 호출·상태 변경 없이 `409`입니다.
+- [x] #107 환불 마감은 `CANCELING` 재진입과 `CANCELED` 멱등 응답에 적용하지 않습니다.
 - [x] 결제 소유자가 아니면 `ForbiddenAccessException`(HTTP `403`)을 반환합니다.
 - [x] PG 응답의 결제키/원결제 금액/통화가 불일치하면 `CANCEL_REVIEW(PG_RESPONSE_MISMATCH)`로 격리하고 응답 상태도 `CANCEL_REVIEW`입니다.
 - [x] PG 상태가 `PARTIAL_CANCELED`이고 취소 가능 잔액이 남으면 `CANCEL_REVIEW(REFUND_NOT_CONFIRMED) / CONFIRMED / BOOKED`가 됩니다.

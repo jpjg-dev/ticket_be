@@ -224,7 +224,7 @@ class OsivDisabledReadApiRegressionTest extends PostgresTestContainerSupport {
         Reservation confirmedReservation = new Reservation(paidSeat, confirmedGroup, now);
         confirmedReservation.confirm();
         Payment approvedPayment = new Payment(confirmedGroup, 80_000, now, "approved-order");
-        approvedPayment.confirming(now);
+        approvedPayment.confirming("pay-key", now);
         approvedPayment.approve("approved-payment-key", "CARD", "DONE", now);
 
         for (Object entity : new Object[]{user, event, schedule, expiredSeat, paidSeat, expiredGroup,

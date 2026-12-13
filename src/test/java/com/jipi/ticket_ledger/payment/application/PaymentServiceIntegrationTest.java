@@ -47,6 +47,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayException;
+import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPaymentNotFoundException;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -691,11 +692,11 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> {
             Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
-            payment.confirming(java.time.Instant.now());
+            payment.confirming("pay-key-recovered", java.time.Instant.now());
             ReflectionTestUtils.setField(payment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
         });
 
-        when(paymentGateway.getPaymentByOrderId(ready.getOrderId()))
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-recovered"))
                 .thenReturn(new TossPaymentLookupResponse(
                         "pay-key-recovered",
                         ready.getOrderId(),
@@ -734,11 +735,11 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> {
             Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
-            payment.confirming(java.time.Instant.now());
+            payment.confirming("pay-key-processing", java.time.Instant.now());
             ReflectionTestUtils.setField(payment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
         });
 
-        when(paymentGateway.getPaymentByOrderId(ready.getOrderId()))
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-processing"))
                 .thenReturn(
                         new TossPaymentLookupResponse(
                                 "pay-key-processing",
@@ -777,7 +778,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         assertEquals(PaymentStatus.APPROVED, approved.getStatus());
         assertEquals(ReservationStatus.CONFIRMED, confirmedReservation.getStatus());
         assertEquals(SeatStatus.BOOKED, bookedSeat.getStatus());
-        verify(paymentGateway, times(2)).getPaymentByOrderId(ready.getOrderId());
+        verify(paymentGateway, times(2)).getPaymentByPaymentKey("pay-key-processing");
     }
 
     @Test
@@ -795,15 +796,15 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> {
             Payment firstPayment = paymentRepository.findById(firstReady.getId()).orElseThrow();
-            firstPayment.confirming(java.time.Instant.now());
+            firstPayment.confirming("pay-key-batch-first", java.time.Instant.now());
             ReflectionTestUtils.setField(firstPayment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
 
             Payment secondPayment = paymentRepository.findById(secondReady.getId()).orElseThrow();
-            secondPayment.confirming(java.time.Instant.now());
+            secondPayment.confirming("pay-key-batch-second", java.time.Instant.now());
             ReflectionTestUtils.setField(secondPayment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
         });
 
-        when(paymentGateway.getPaymentByOrderId(firstReady.getOrderId()))
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-batch-first"))
                 .thenReturn(new TossPaymentLookupResponse(
                         "pay-key-batch-first",
                         firstReady.getOrderId(),
@@ -821,8 +822,8 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         assertEquals(1, recoveredCount);
         assertEquals(PaymentStatus.APPROVED, firstPayment.getStatus());
         assertEquals(PaymentStatus.CONFIRMING, secondPayment.getStatus());
-        verify(paymentGateway, times(1)).getPaymentByOrderId(firstReady.getOrderId());
-        verify(paymentGateway, never()).getPaymentByOrderId(secondReady.getOrderId());
+        verify(paymentGateway, times(1)).getPaymentByPaymentKey("pay-key-batch-first");
+        verify(paymentGateway, never()).getPaymentByPaymentKey("pay-key-batch-second");
     }
 
     @Test
@@ -841,11 +842,11 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> {
             Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
-            payment.confirming(java.time.Instant.now());
+            payment.confirming("pay-key-refunded", java.time.Instant.now());
             ReflectionTestUtils.setField(payment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
         });
 
-        when(paymentGateway.getPaymentByOrderId(ready.getOrderId()))
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-refunded"))
                 .thenReturn(new TossPaymentLookupResponse(
                         "pay-key-refunded",
                         ready.getOrderId(),
@@ -885,7 +886,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> {
             Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
-            payment.confirming(java.time.Instant.now());
+            payment.confirming("pay-key-refund-timeout", java.time.Instant.now());
             ReflectionTestUtils.setField(payment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
             // 정상 흐름에선 생기지 않는 드리프트: CONFIRMING 인데 좌석이 HELD 가 아니다.
             seatRepository.findById(fixture.seatId).orElseThrow().release();
@@ -899,7 +900,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
                 totalAmountWithVat,
                 "KRW"
         );
-        when(paymentGateway.getPaymentByOrderId(ready.getOrderId()))
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-refund-timeout"))
                 .thenReturn(lookupResponse, lookupResponse);
         when(paymentGateway.cancel("pay-key-refund-timeout", "SEAT_UNAVAILABLE", "KRW", "cancel:" + ready.getId()))
                 .thenThrow(new PaymentGatewayException("timeout"))
@@ -950,10 +951,10 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         paymentIds.add(poison.getId());
         tx.executeWithoutResult(status -> {
             Payment payment = paymentRepository.findById(poison.getId()).orElseThrow();
-            payment.confirming(java.time.Instant.now());
+            payment.confirming("pay-key-poison", java.time.Instant.now());
             ReflectionTestUtils.setField(payment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
         });
-        when(paymentGateway.getPaymentByOrderId(poison.getOrderId()))
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-poison"))
                 .thenThrow(new RuntimeException("simulated NPE during reconcile"));
 
         // 정상 결제(B): DONE + 좌석 유효 → 정상적으로 보정되어야 한다
@@ -963,10 +964,10 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         int totalAmountWithVat = amountWithVat(healthy.getAmount());
         tx.executeWithoutResult(status -> {
             Payment payment = paymentRepository.findById(healthy.getId()).orElseThrow();
-            payment.confirming(java.time.Instant.now());
+            payment.confirming("pay-key-healthy", java.time.Instant.now());
             ReflectionTestUtils.setField(payment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
         });
-        when(paymentGateway.getPaymentByOrderId(healthy.getOrderId()))
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-healthy"))
                 .thenReturn(new TossPaymentLookupResponse(
                         "pay-key-healthy",
                         healthy.getOrderId(),
@@ -998,11 +999,11 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> {
             Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
-            payment.confirming(java.time.Instant.now());
+            payment.confirming("pay-key-amount-mismatch", java.time.Instant.now());
             ReflectionTestUtils.setField(payment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
         });
 
-        when(paymentGateway.getPaymentByOrderId(ready.getOrderId()))
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-amount-mismatch"))
                 .thenReturn(new TossPaymentLookupResponse(
                         "pay-key-amount-mismatch",
                         ready.getOrderId(),
@@ -1028,7 +1029,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
     }
 
     @Test
-    @DisplayName("recoverConfirmingPayments: PG 조회 orderId 불일치면 CONFIRM_REVIEW 로 격리하고 다음 주기에는 PG 를 다시 조회하지 않는다")
+    @DisplayName("recoverConfirmingPayments: 저장된 결제키가 없는 기존 행의 PG 조회 orderId 불일치면 CONFIRM_REVIEW 로 격리하고 다음 주기에는 PG 를 다시 조회하지 않는다")
     void recoverConfirmingPaymentOrderIdMismatchMovesToConfirmReview() {
         Fixture fixture = createPendingReservationFixture(false);
         Payment ready = paymentPreparationService.readyPayment(fixture.reservationGroupId, fixture.userId);
@@ -1038,7 +1039,9 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> {
             Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
-            payment.confirming(java.time.Instant.now());
+            payment.confirming("pay-key", java.time.Instant.now());
+            // 저장된 결제키가 없는 기존 행(V14 전)만 orderId 로 조회하고 주문 불일치를 격리한다(#105).
+            ReflectionTestUtils.setField(payment, "requestedPaymentKey", null);
             ReflectionTestUtils.setField(payment, "confirmingAt", Instant.now().minus(Duration.ofMinutes(10)));
         });
 
@@ -1085,8 +1088,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         when(paymentGateway.confirm(anyString(), anyString(), anyInt(), anyString()))
                 .thenThrow(new PaymentGatewayException("timeout"));
         when(paymentGateway.getPaymentByPaymentKey("pay-key-ctrl-reconcile"))
-                .thenThrow(new PaymentGatewayException("timeout")); // 서비스 1차 재조회도 실패 → CONFIRMING 잔존
-        when(paymentGateway.getPaymentByOrderId(ready.getOrderId()))
+                .thenThrow(new PaymentGatewayException("timeout")) // 서비스 1차 재조회도 실패 → CONFIRMING 잔존
                 .thenReturn(new TossPaymentLookupResponse(
                         "pay-key-ctrl-reconcile",
                         ready.getOrderId(),
@@ -1120,9 +1122,7 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         when(paymentGateway.confirm(anyString(), anyString(), anyInt(), anyString()))
                 .thenThrow(new PaymentGatewayException("timeout"));
         when(paymentGateway.getPaymentByPaymentKey("pay-key-ctrl-down"))
-                .thenThrow(new PaymentGatewayException("timeout"));
-        when(paymentGateway.getPaymentByOrderId(ready.getOrderId()))
-                .thenThrow(new PaymentGatewayException("timeout")); // 컨트롤러 동기 재조회도 실패
+                .thenThrow(new PaymentGatewayException("timeout")); // 서비스 1차 재조회와 컨트롤러 동기 재조회 모두 실패
 
         ConfirmPaymentResponse response = new TransactionTemplate(transactionManager).execute(status ->
                 payMentController.confirmPayment(
@@ -1972,5 +1972,62 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
             List<Long> seatIds,
             Long userId
     ) {
+    }
+
+    @Test
+    @DisplayName("#105 confirm: 존재하지 않는 paymentKey 면 DB 에서 FAILED·EXPIRED·AVAILABLE 로 끝나고 payment_key 는 비어 있다")
+    void confirmWithUnknownPaymentKeyReleasesSeat() {
+        Fixture fixture = createPendingReservationFixture(false);
+        Payment ready = paymentPreparationService.readyPayment(fixture.reservationGroupId, fixture.userId);
+        paymentIds.add(ready.getId());
+        when(paymentGateway.confirm(anyString(), anyString(), anyInt(), anyString()))
+                .thenThrow(new PaymentGatewayPaymentNotFoundException("confirm not found", null));
+        when(paymentGateway.getPaymentByPaymentKey("pay-key-fake"))
+                .thenThrow(new PaymentGatewayPaymentNotFoundException("lookup not found", null));
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                payMentController.confirmPayment(new ConfirmPaymentRequest(
+                        "pay-key-fake", ready.getOrderId(), amountWithVat(fixture.price)), fixture.userId));
+
+        Payment payment = paymentRepository.findById(ready.getId()).orElseThrow();
+        assertEquals(PaymentStatus.FAILED, payment.getStatus());
+        assertEquals("pay-key-fake", payment.getRequestedPaymentKey());
+        assertNull(payment.getPaymentKey());
+        assertEquals(ReservationGroupStatus.EXPIRED,
+                reservationGroupRepository.findById(fixture.reservationGroupId).orElseThrow().getStatus());
+        assertEquals(SeatStatus.AVAILABLE, seatRepository.findById(fixture.seatId).orElseThrow().getStatus());
+    }
+
+    @Test
+    @DisplayName("#105 다른 사람이 내 paymentKey 를 먼저 적어 두어도(CONFIRMING) 내 정상 승인은 유니크 위반 없이 확정된다")
+    void unverifiedKeyDoesNotBlockRealOwnersApproval() {
+        Fixture attacker = createPendingReservationFixture(false);
+        Payment attackerPayment = paymentPreparationService.readyPayment(attacker.reservationGroupId, attacker.userId);
+        paymentIds.add(attackerPayment.getId());
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                paymentRepository.findById(attackerPayment.getId()).orElseThrow()
+                        .confirming("pay-key-owner", Instant.now()));
+
+        ApprovedPaymentFixture owner = createApprovedPaymentFixture("pay-key-owner");
+
+        Payment approved = paymentRepository.findById(owner.paymentId).orElseThrow();
+        assertEquals(PaymentStatus.APPROVED, approved.getStatus());
+        assertEquals("pay-key-owner", approved.getPaymentKey());
+    }
+
+    @Test
+    @DisplayName("#107 cancelPayment: 공연 시작 5분 안쪽이면 409 로 거절하고 PG 호출 없이 APPROVED/CONFIRMED/BOOKED 를 유지한다")
+    void cancelPaymentRejectedAfterRefundDeadline() {
+        ApprovedPaymentFixture fixture = createApprovedPaymentFixture("pay-key-refund-deadline");
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> ReflectionTestUtils.setField(
+                scheduleRepository.findById(fixture.fixture.scheduleId).orElseThrow(), "startAt",
+                LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).plusMinutes(4)));
+
+        IllegalStateException rejected = assertThrows(IllegalStateException.class,
+                () -> paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId));
+
+        assertEquals("공연 시작 5분 전부터는 환불할 수 없습니다.", rejected.getMessage());
+        assertPaymentCancellationRejected(fixture);
+        verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
     }
 }

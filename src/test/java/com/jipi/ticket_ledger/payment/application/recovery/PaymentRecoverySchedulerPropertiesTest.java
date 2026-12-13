@@ -1,6 +1,12 @@
 package com.jipi.ticket_ledger.payment.application.recovery;
 
 
+import org.junit.jupiter.api.DisplayName;
+import java.util.Objects;
+import java.io.IOException;
+import org.springframework.boot.convert.DurationStyle;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import com.jipi.ticket_ledger.global.config.SchedulingConfiguration;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayCircuitState;
 import org.junit.jupiter.api.Test;
@@ -39,13 +45,15 @@ class PaymentRecoverySchedulerPropertiesTest {
         contextRunner.withPropertyValues(
                 "payment.recovery-scheduler.grace-ms=0",
                 "payment.recovery-scheduler.batch-size=20",
-                "payment.recovery-scheduler.fixed-delay-ms=60000"
+                "payment.recovery-scheduler.fixed-delay-ms=60000",
+                "payment.recovery-scheduler.payment-not-found-fail-after=30m"
         ).run(context -> {
             assertThat(context).hasNotFailed();
             PaymentRecoverySchedulerProperties properties = context.getBean(PaymentRecoverySchedulerProperties.class);
             assertThat(properties.graceMs()).isZero();
             assertThat(properties.batchSize()).isEqualTo(20);
             assertThat(properties.fixedDelayMs()).isEqualTo(60_000L);
+            assertThat(properties.paymentNotFoundFailAfter()).isEqualTo(Duration.ofMinutes(30));
         });
     }
 
@@ -56,7 +64,8 @@ class PaymentRecoverySchedulerPropertiesTest {
                 "app.scheduling.enabled=false",
                 propertyValueUnlessMissing("grace-ms", "0", missingProperty),
                 propertyValueUnlessMissing("batch-size", "20", missingProperty),
-                propertyValueUnlessMissing("fixed-delay-ms", "60000", missingProperty)
+                propertyValueUnlessMissing("fixed-delay-ms", "60000", missingProperty),
+                propertyValueUnlessMissing("payment-not-found-fail-after", "30m", missingProperty)
         ).run(context -> assertThat(context).hasFailed());
     }
 
@@ -67,6 +76,7 @@ class PaymentRecoverySchedulerPropertiesTest {
                 propertyValueUnlessMissing("grace-ms", "0", invalidProperty),
                 propertyValueUnlessMissing("batch-size", "20", invalidProperty),
                 propertyValueUnlessMissing("fixed-delay-ms", "60000", invalidProperty),
+                propertyValueUnlessMissing("payment-not-found-fail-after", "30m", invalidProperty),
                 "payment.recovery-scheduler." + invalidProperty + "=" + invalidValue
         ).run(context -> assertThat(context).hasFailed());
     }
@@ -92,7 +102,10 @@ class PaymentRecoverySchedulerPropertiesTest {
                             )
                     ));
                 })
-                .withPropertyValues("payment.recovery-scheduler.batch-size=10")
+                .withPropertyValues(
+                        "payment.recovery-scheduler.batch-size=10",
+                        "payment.recovery-scheduler.payment-not-found-fail-after=30m"
+                )
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     PaymentRecoverySchedulerProperties properties = context.getBean(PaymentRecoverySchedulerProperties.class);
@@ -113,7 +126,8 @@ class PaymentRecoverySchedulerPropertiesTest {
                         "app.scheduling.enabled=true",
                         "payment.recovery-scheduler.grace-ms=0",
                         "payment.recovery-scheduler.batch-size=20",
-                        "payment.recovery-scheduler.fixed-delay-ms=60000"
+                        "payment.recovery-scheduler.fixed-delay-ms=60000",
+                "payment.recovery-scheduler.payment-not-found-fail-after=30m"
                 );
 
         schedulerContextRunner.run(context -> {
@@ -124,7 +138,7 @@ class PaymentRecoverySchedulerPropertiesTest {
     }
 
     private static Stream<String> missingRequiredProperties() {
-        return Stream.of("grace-ms", "batch-size", "fixed-delay-ms");
+        return Stream.of("grace-ms", "batch-size", "fixed-delay-ms", "payment-not-found-fail-after");
     }
 
     private static Stream<Arguments> invalidProperties() {
@@ -133,7 +147,9 @@ class PaymentRecoverySchedulerPropertiesTest {
                 Arguments.of("batch-size", "-1"),
                 Arguments.of("batch-size", "0"),
                 Arguments.of("fixed-delay-ms", "-1"),
-                Arguments.of("fixed-delay-ms", "0")
+                Arguments.of("fixed-delay-ms", "0"),
+                Arguments.of("payment-not-found-fail-after", "0s"),
+                Arguments.of("payment-not-found-fail-after", "-1s")
         );
     }
 
@@ -172,5 +188,17 @@ class PaymentRecoverySchedulerPropertiesTest {
             doReturn(future).when(taskScheduler).scheduleWithFixedDelay(any(Runnable.class), any(Instant.class), any(Duration.class));
             return taskScheduler;
         }
+    }
+
+    @Test
+    @DisplayName("#105 운영 기본값: application.yaml 의 대기 시간은 토스 결제 유효 시간(30분)보다 길다. 짧으면 승인될 수 있는 결제를 FAILED 로 만든다")
+    void shippedNotFoundWindowOutlivesTossPaymentValidity() throws IOException {
+        String value = (String) new YamlPropertySourceLoader()
+                .load("application", new FileSystemResource("src/main/resources/application.yaml")).stream()
+                .map(source -> source.getProperty("payment.recovery-scheduler.payment-not-found-fail-after"))
+                .filter(Objects::nonNull)
+                .findFirst().orElseThrow();
+
+        assertThat(DurationStyle.detectAndParse(value)).isGreaterThan(Duration.ofMinutes(30));
     }
 }

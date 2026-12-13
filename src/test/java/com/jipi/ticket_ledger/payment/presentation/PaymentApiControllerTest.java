@@ -306,7 +306,7 @@ class PaymentApiControllerTest {
     private PaymentFixture createApprovedPayment() {
         PaymentFixture fixture = createReadyPayment();
         Payment payment = fixture.payment();
-        payment.confirming(java.time.Instant.now());
+        payment.confirming("pay-key", java.time.Instant.now());
         payment.approve("pay-key", "CARD", "DONE", java.time.Instant.now());
         fixture.reservations().forEach(reservation -> {
             reservation.confirm();
