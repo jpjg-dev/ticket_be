@@ -22,11 +22,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -39,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
@@ -67,6 +71,7 @@ class PaymentCancelTransactionServiceTest {
                 paymentRepository,
                 reservationRepository,
                 paymentEventOutbox,
+                new RefundDeadlinePolicy(Duration.ofMinutes(5), "Asia/Seoul"),
                 Clock.fixed(NOW, ZoneOffset.UTC)
         );
     }
@@ -78,6 +83,7 @@ class PaymentCancelTransactionServiceTest {
         Payment payment = approvedPayment(reservation);
 
         when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
+        when(reservationRepository.findByReservationGroupIdWithSeat(10L)).thenReturn(List.of(reservation));
 
         CancelingPaymentSnapshot snapshot = transactionService.markCanceling(PAYMENT_ID, OWNER_ID);
 
@@ -300,6 +306,82 @@ class PaymentCancelTransactionServiceTest {
         assertFalse(transactionService.holdForReview(PAYMENT_ID, PaymentReviewReason.UNKNOWN_PG_STATUS));
     }
 
+    // 공연 시작은 서비스 타임존(Asia/Seoul) 벽시계 2026-12-20 19:00 = 10:00Z. 마감은 5분 전인 09:55Z 다.
+    private static final LocalDateTime SHOW_START = LocalDateTime.of(2026, 12, 20, 19, 0);
+    private static final Instant REFUND_DEADLINE = Instant.parse("2026-12-20T09:55:00Z");
+
+    @Test
+    @DisplayName("#107 환불 마감: 공연 시작 5분 1초 전이면 취소를 시작한다")
+    void refundAllowedJustBeforeDeadline() {
+        Payment payment = approvedPaymentForShow();
+
+        serviceAt(REFUND_DEADLINE.minusSeconds(1)).markCanceling(PAYMENT_ID, OWNER_ID);
+
+        assertEquals(PaymentStatus.CANCELING, payment.getStatus());
+    }
+
+    @ParameterizedTest(name = "마감 {0}초 뒤")
+    @ValueSource(longs = {0, 1, 299, 300, 3600, 86_400})
+    @DisplayName("#107 환불 마감: 정확히 5분 전부터 공연 시작 뒤까지 거절하고 결제·예매·좌석을 바꾸지 않는다")
+    void refundRejectedFromDeadline(long secondsAfterDeadline) {
+        Payment payment = approvedPaymentForShow();
+        PaymentCancelTransactionService service = serviceAt(REFUND_DEADLINE.plusSeconds(secondsAfterDeadline));
+
+        IllegalStateException rejected = assertThrows(IllegalStateException.class,
+                () -> service.markCanceling(PAYMENT_ID, OWNER_ID));
+
+        assertEquals("공연 시작 5분 전부터는 환불할 수 없습니다.", rejected.getMessage());
+        assertEquals(PaymentStatus.APPROVED, payment.getStatus());
+        assertNull(payment.getCancelingAt());
+        assertEquals(ReservationGroupStatus.CONFIRMED, payment.getReservationGroup().getStatus());
+    }
+
+    @Test
+    @DisplayName("#107 환불 마감: 마감 전에 시작한 취소(CANCELING)의 재진입은 공연이 시작됐어도 끝까지 진행한다")
+    void deadlineDoesNotApplyToCancelingReentry() {
+        Payment payment = approvedPaymentForShow();
+        payment.startCanceling(REFUND_DEADLINE.minusSeconds(60));
+
+        CancelingPaymentSnapshot snapshot =
+                serviceAt(REFUND_DEADLINE.plusSeconds(3600)).markCanceling(PAYMENT_ID, OWNER_ID);
+
+        assertFalse(snapshot.alreadyCanceled());
+        assertEquals(PaymentStatus.CANCELING, payment.getStatus());
+    }
+
+    @Test
+    @DisplayName("#107 환불 마감: 이미 CANCELED 인 결제의 멱등 응답은 공연이 시작됐어도 그대로다")
+    void deadlineDoesNotApplyToAlreadyCanceled() {
+        Payment payment = approvedPaymentForShow();
+        payment.startCanceling(REFUND_DEADLINE.minusSeconds(60));
+        payment.cancel(REFUND_DEADLINE.minusSeconds(50));
+
+        assertTrue(serviceAt(REFUND_DEADLINE.plusSeconds(3600)).markCanceling(PAYMENT_ID, OWNER_ID).alreadyCanceled());
+    }
+
+    @Test
+    @DisplayName("#107 환불 마감: 남의 결제는 마감 뒤에도 마감 안내가 아니라 403 이다")
+    void ownerCheckComesBeforeDeadline() {
+        approvedPaymentForShow();
+
+        assertThrows(ForbiddenAccessException.class,
+                () -> serviceAt(REFUND_DEADLINE.plusSeconds(60)).markCanceling(PAYMENT_ID, 999L));
+    }
+
+    private PaymentCancelTransactionService serviceAt(Instant now) {
+        return new PaymentCancelTransactionService(
+                paymentRepository, reservationRepository, paymentEventOutbox,
+                new RefundDeadlinePolicy(Duration.ofMinutes(5), "Asia/Seoul"), Clock.fixed(now, ZoneOffset.UTC));
+    }
+
+    private Payment approvedPaymentForShow() {
+        Reservation reservation = approvedReservation();
+        Payment payment = approvedPayment(reservation);
+        when(paymentRepository.findByIdForUpdate(PAYMENT_ID)).thenReturn(Optional.of(payment));
+        lenient().when(reservationRepository.findByReservationGroupIdWithSeat(10L)).thenReturn(List.of(reservation));
+        return payment;
+    }
+
     private Reservation approvedReservation() {
         User owner = new User("owner@test.com", "password", "소유자", LocalDateTime.now());
         ReflectionTestUtils.setField(owner, "id", OWNER_ID);
@@ -307,7 +389,7 @@ class PaymentCancelTransactionServiceTest {
         ReflectionTestUtils.setField(group, "id", 10L);
 
         Event event = new Event("공연", "설명", "장소", LocalDateTime.now(), LocalDateTime.now());
-        Schedule schedule = new Schedule(event, LocalDateTime.now().plusDays(1), LocalDateTime.now().plusDays(1).plusHours(2), LocalDateTime.now());
+        Schedule schedule = new Schedule(event, SHOW_START, SHOW_START.plusHours(2), LocalDateTime.now());
         Seat seat = new Seat(schedule, "A-1", "VIP", 100000, LocalDateTime.now());
         seat.hold();
         seat.book();

@@ -2014,4 +2014,20 @@ class PaymentServiceIntegrationTest extends PostgresTestContainerSupport {
         assertEquals(PaymentStatus.APPROVED, approved.getStatus());
         assertEquals("pay-key-owner", approved.getPaymentKey());
     }
+
+    @Test
+    @DisplayName("#107 cancelPayment: 공연 시작 5분 안쪽이면 409 로 거절하고 PG 호출 없이 APPROVED/CONFIRMED/BOOKED 를 유지한다")
+    void cancelPaymentRejectedAfterRefundDeadline() {
+        ApprovedPaymentFixture fixture = createApprovedPaymentFixture("pay-key-refund-deadline");
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> ReflectionTestUtils.setField(
+                scheduleRepository.findById(fixture.fixture.scheduleId).orElseThrow(), "startAt",
+                LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).plusMinutes(4)));
+
+        IllegalStateException rejected = assertThrows(IllegalStateException.class,
+                () -> paymentService.cancelPayment(fixture.paymentId, "사용자 요청", fixture.fixture.userId));
+
+        assertEquals("공연 시작 5분 전부터는 환불할 수 없습니다.", rejected.getMessage());
+        assertPaymentCancellationRejected(fixture);
+        verify(paymentGateway, never()).cancel(anyString(), anyString(), anyString(), anyString());
+    }
 }

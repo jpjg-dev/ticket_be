@@ -334,7 +334,7 @@ CONSTRAINT payments_review_status_reason_check   -- REVIEW 상태면 사유 필�
 ## 트레이드오프
 
 1. **(수용) confirm 보정 APPROVE 결정 + apply 시점 좌석 유실 → 환불 최대 1주기(~60s) 지연.** 예전엔 같은 트랜잭션에서 즉시 환불했습니다. 근거: 돈은 PG가 보관하고, 좌석은 `CONFIRMING`이라 만료가 skip되어 이중 판매가 없습니다. 다음 주기에 `REFUND_THEN_FAIL`로 자가 치유합니다.
-2. **(수용) cancel 미확정(timeout/5xx/불일치) → 예외 대신 `200` + `CANCELING` 유지.** 스케줄러가 `CANCELED`로 수렴시킵니다. `markCanceling`을 통과한 뒤에는 `APPROVED`로 복귀하지 않아 사용자의 취소 의도가 보존됩니다. 사전 검사(소유자/상태/`paymentKey`) 실패만 예외를 던집니다.
+2. **(수용) cancel 미확정(timeout/5xx/불일치) → 예외 대신 `200` + `CANCELING` 유지.** 스케줄러가 `CANCELED`로 수렴시킵니다. `markCanceling`을 통과한 뒤에는 `APPROVED`로 복귀하지 않아 사용자의 취소 의도가 보존됩니다. 사전 검사(소유자/상태/`paymentKey`/[환불 마감](state-design.md#환불-마감-정책)) 실패만 예외를 던집니다.
 3. **멱등키 배타성 불변식**: 한 결제는 CONFIRMING 계열(→환불→`FAILED`) 또는 APPROVED 계열(→취소→`CANCELED`) 중 하나만 타므로, `cancel:{id}`를 공유해도 충돌이 없습니다. 재취소 경로들끼리는 **반드시 동일 키**여야 동시 요청 레이스가 방어됩니다 — 키 프리픽스를 분리하면 안 됩니다.
 4. **전액 취소 확정 기준**: PG 응답의 원결제 금액과 취소 가능 잔액을 검증합니다. `balanceAmount=0`인 전액 환불만 내부 취소로 확정하고, 잔액이 남으면 `CANCEL_REVIEW`로 격리하고 `BOOKED`를 유지해 좌석을 잘못 재판매하지 않습니다.
 5. **gauge push 방식**: 스크레이프 시 DB 조회가 없다는 장점 대신, 스케줄러가 지속 실패하면 gauge가 stale해지는 단점이 있습니다(배치와 독립 격리로 완화).

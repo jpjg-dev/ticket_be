@@ -6,6 +6,7 @@ import com.jipi.ticket_ledger.global.exception.ForbiddenAccessException;
 import com.jipi.ticket_ledger.global.log.LogEvents;
 import com.jipi.ticket_ledger.payment.application.cancel.PaymentCancelService;
 import com.jipi.ticket_ledger.payment.application.cancel.PaymentCancelTransactionService;
+import com.jipi.ticket_ledger.payment.application.cancel.RefundDeadlinePolicy;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmService;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmTransactionService;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmValidator;
@@ -122,6 +123,7 @@ class PaymentServiceTest {
                         paymentRepository,
                         reservationRepository,
                         paymentEventOutbox,
+                        new RefundDeadlinePolicy(java.time.Duration.ofMinutes(5), "Asia/Seoul"),
                         clock
                 );
         PaymentRecoveryMetrics recoveryMetrics =

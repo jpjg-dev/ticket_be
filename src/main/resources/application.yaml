@@ -143,6 +143,9 @@ payment:
     # 토스 문서의 결제 유효 시간은 승인 API 설명이 10분, Payment 상태 EXPIRED 설명이 30분이라 긴 쪽(30분)에
     # 마지막 순간에 받은 승인의 처리 시간 여유 10분을 더한다.
     payment-not-found-fail-after: 40m
+  cancel:
+    # 공연 시작 이 시간 전부터(정확히 그 시각 포함) 사용자의 새 환불을 받지 않는다(#107).
+    refund-cutoff-before-start: 5m
   # PG 거래 대사(#101). 스케줄러는 기본 꺼 두고 운영 프로필에서 켠다.
   reconciliation:
     chunk-size: 100

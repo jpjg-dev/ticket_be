@@ -175,6 +175,8 @@
 - [x] 이미 `CANCELED`인 결제는 멱등하게 `CANCELED`를 반환합니다.
 - [x] `APPROVED`/`CANCELING`이 아니면 `IllegalStateException`을 반환합니다.
 - [x] `paymentKey`가 없으면 `IllegalStateException`을 반환합니다.
+- [x] #107 공연 시작 5분 1초 전이면 취소하고, 정확히 5분 전부터 시작 뒤까지는 PG 호출·상태 변경 없이 `409`입니다.
+- [x] #107 환불 마감은 `CANCELING` 재진입과 `CANCELED` 멱등 응답에 적용하지 않습니다.
 - [x] 결제 소유자가 아니면 `ForbiddenAccessException`(HTTP `403`)을 반환합니다.
 - [x] PG 응답의 결제키/원결제 금액/통화가 불일치하면 `CANCEL_REVIEW(PG_RESPONSE_MISMATCH)`로 격리하고 응답 상태도 `CANCEL_REVIEW`입니다.
 - [x] PG 상태가 `PARTIAL_CANCELED`이고 취소 가능 잔액이 남으면 `CANCEL_REVIEW(REFUND_NOT_CONFIRMED) / CONFIRMED / BOOKED`가 됩니다.
