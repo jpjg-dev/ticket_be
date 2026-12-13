@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 @Component
@@ -40,8 +41,10 @@ public class RedisSeatLockManager implements SeatLockManager {
 
     @Override
     public SeatLockHandle acquire(List<Long> seatIds) {
+        // 입력 정리는 회로 밖에서 끝낸다. 회로 안에서 터지면 잘못된 입력이 Redis 실패로 세어져 모든 예매가 503 이 된다(#104).
+        List<Long> sortedSeatIds = normalize(seatIds);
         try {
-            return seatLockRedisCircuitBreaker.executeSupplier(() -> acquireLocks(seatIds));
+            return seatLockRedisCircuitBreaker.executeSupplier(() -> acquireLocks(sortedSeatIds));
         } catch (SeatLockBusyException exception) {
             throw exception;
         } catch (CallNotPermittedException exception) {
@@ -53,8 +56,14 @@ public class RedisSeatLockManager implements SeatLockManager {
         }
     }
 
-    private SeatLockHandle acquireLocks(List<Long> seatIds) {
-        List<Long> sortedSeatIds = seatIds.stream().distinct().sorted().toList();
+    private static List<Long> normalize(List<Long> seatIds) {
+        if (seatIds == null || seatIds.stream().anyMatch(Objects::isNull)) {
+            throw new IllegalArgumentException("좌석 ID가 올바르지 않습니다.");
+        }
+        return seatIds.stream().distinct().sorted().toList();
+    }
+
+    private SeatLockHandle acquireLocks(List<Long> sortedSeatIds) {
         List<RLock> acquiredLocks = new ArrayList<>(sortedSeatIds.size());
 
         try {

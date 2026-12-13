@@ -6,6 +6,7 @@ import com.jipi.ticket_ledger.reservation.application.lock.SeatLockInfrastructur
 import com.jipi.ticket_ledger.reservation.application.lock.SeatLockPolicyProperties;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -18,10 +19,12 @@ import org.redisson.client.RedisConnectionException;
 import org.redisson.client.RedisException;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -267,6 +270,34 @@ class RedisSeatLockManagerTest {
         );
 
         assertInstanceOf(CallNotPermittedException.class, result.getCause());
+        verifyNoInteractions(redissonClient);
+    }
+
+    @Test
+    void invalidSeatIdsAreRejectedOutsideTheCircuitAndNeverOpenIt() {
+        // #104 [null,1] 5건이 좌석 락 회로를 열어 모든 예매를 503 으로 만들던 문제. 운영 설정(10회 중 최소 5회, 50%)과 같은 회로를 쓴다.
+        CircuitBreaker circuit = CircuitBreaker.of("seat-lock-input-test", CircuitBreakerConfig.custom()
+                .slidingWindowSize(10)
+                .minimumNumberOfCalls(5)
+                .failureRateThreshold(50)
+                .build());
+        RedisSeatLockManager manager = new RedisSeatLockManager(
+                redissonClient, circuit, new SeatLockPolicyProperties(Duration.ZERO, Duration.ofSeconds(30)));
+
+        for (int i = 0; i < 10; i++) {
+            IllegalArgumentException rejected = assertThrows(IllegalArgumentException.class,
+                    () -> manager.acquire(Arrays.asList(null, 1L)));
+            assertEquals("좌석 ID가 올바르지 않습니다.", rejected.getMessage());
+        }
+
+        assertEquals(CircuitBreaker.State.CLOSED, circuit.getState());
+        assertEquals(0, circuit.getMetrics().getNumberOfBufferedCalls());
+        verifyNoInteractions(redissonClient);
+    }
+
+    @Test
+    void nullSeatIdListIsRejectedOutsideTheCircuit() {
+        assertThrows(IllegalArgumentException.class, () -> seatLockManager.acquire(null));
         verifyNoInteractions(redissonClient);
     }
 }
