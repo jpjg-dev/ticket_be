@@ -122,12 +122,15 @@ public class RedisSeatLockManager implements SeatLockManager {
 
         for (RLock lock : reverseOrder) {
             try {
-                if (lock.isHeldByCurrentThread()) {
-                    lock.unlock();
-                }
+                // 소유 확인을 먼저 하지 않는다. 확인이 Redis 오류로 실패하면 unlock 이 불리지 않아 watchdog 이 락을 계속 갱신한다(#106).
+                lock.unlock();
+            } catch (IllegalMonitorStateException exception) {
+                // 이미 소유자가 아니면 풀 것이 없다. 정상 해제로 본다.
+                log.warn("Redis seat lock was already lost before release. lockName={}", lock.getName());
             } catch (RuntimeException exception) {
                 released = false;
-                // DB work has either committed or rolled back. Ownership timeout is the final cleanup path.
+                // Redisson 은 unlock 명령이 실패해도 watchdog 갱신을 먼저 취소한다(RedissonBaseLock.unlockAsync0, 4.6.1).
+                // 그래서 이 락은 watchdog-timeout 이 지나면 Redis 에서 만료된다. unlock 을 부르지 않으면 만료되지 않는다.
                 log.warn("Failed to release Redis seat lock. lockName={}", lock.getName(), exception);
             }
         }
