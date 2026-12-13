@@ -9,6 +9,7 @@ import com.jipi.ticket_ledger.payment.application.port.out.PaymentGateway;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayCircuitState;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayException;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPayment;
+import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPaymentNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -38,6 +39,7 @@ public class PaymentRecoveryService {
     private final PaymentRecoveryTransactionService paymentRecoveryTransactionService;
     private final PaymentCancelService paymentCancelService;
     private final PaymentRecoveryMetrics paymentRecoveryMetrics;
+    private final PaymentRecoverySchedulerProperties properties;
     private final Clock clock;
 
     // #89: 매 주기 앞 batchSize 건만 읽으면 PG 에서 계속 미결인 건이 batchSize 이상 쌓일 때 그 뒤 결제가 영원히 대상에
@@ -54,6 +56,13 @@ public class PaymentRecoveryService {
      * 다음 주기에 재시도한다. 그 외 예외는 호출자(배치 격리/동기 전파)로 전파한다.
      */
     RecoveryOutcome recover(Long paymentId) {
+        return recover(paymentId, false);
+    }
+
+    /**
+     * @param confirmRejectedAsNotFound 방금 승인 API 가 저장된 결제키를 "존재하지 않는 결제"로 거절했는가(동기 경로만 true 가능)
+     */
+    private RecoveryOutcome recover(Long paymentId, boolean confirmRejectedAsNotFound) {
         RecoverySnapshot snapshot = paymentRecoveryTransactionService.loadRecoverySnapshot(paymentId);
         if (snapshot == null) {
             return record(RecoveryOutcome.NOOP_NOT_CONFIRMING);
@@ -61,7 +70,18 @@ public class PaymentRecoveryService {
 
         PaymentGatewayPayment lookup;
         try {
-            lookup = paymentGateway.getPaymentByOrderId(snapshot.orderId());
+            // 승인 요청에 쓴 키로 조회한다. 키가 없는 기존 행만 orderId 로 조회한다(#105).
+            lookup = snapshot.requestedPaymentKey() == null
+                    ? paymentGateway.getPaymentByOrderId(snapshot.orderId())
+                    : paymentGateway.getPaymentByPaymentKey(snapshot.requestedPaymentKey());
+        } catch (PaymentGatewayPaymentNotFoundException e) {
+            if (RecoveryPolicy.canFailAsNotFound(
+                    snapshot, confirmRejectedAsNotFound, clock.instant(), properties.paymentNotFoundFailAfter())) {
+                return record(paymentRecoveryTransactionService.applyDecision(paymentId, RecoveryDecision.fail(), null));
+            }
+            log.warn("PG has no such payment but approval may still be in flight, leaving CONFIRMING. paymentId={} orderId={}",
+                    paymentId, snapshot.orderId());
+            return record(RecoveryOutcome.LOOKUP_UNRESOLVED);
         } catch (PaymentGatewayException e) {
             // 조회 실패 로그는 PG 어댑터가 남긴다. 여기선 다음 주기 위임 결정만 남긴다.
             log.warn("Recovery lookup failed, leaving CONFIRMING for next cycle. paymentId={} orderId={}",
@@ -70,6 +90,11 @@ public class PaymentRecoveryService {
         }
 
         RecoveryDecision decision = RecoveryPolicy.decide(snapshot, lookup);
+
+        if (RecoveryPolicy.isAnotherOrdersPayment(snapshot, lookup)) {
+            log.warn("Requested payment key belongs to another order, failing only our payment. paymentId={} ourOrderId={} pgOrderId={} pgStatus={}",
+                    paymentId, snapshot.orderId(), lookup.orderId(), lookup.status());
+        }
 
         if (decision.action() == RecoveryAction.RETRY_LATER) {
             log.info("PG payment is still processing, leaving CONFIRMING for next cycle. paymentId={} orderId={} pgStatus={}",
@@ -116,10 +141,11 @@ public class PaymentRecoveryService {
      * 결제가 CONFIRMING 회색지대일 때만 스케줄러와 동일한 보정 로직을 즉시 1회 적용한다.
      * PG가 여전히 응답하지 않으면 CONFIRMING으로 두고 보정 스케줄러에 위임한다.
      *
+     * @param confirmRejectedAsNotFound 승인 API 가 이 결제의 키를 "존재하지 않는 결제"로 거절했는가
      * @return handled=true 이면 CONFIRMING 회색지대를 처리한 것(현재 상태를 그대로 응답해도 됨),
      *         handled=false 이면 confirm 진입 전 정상 비즈니스 거절이므로 호출 측에서 원래 예외를 전파해야 한다.
      */
-    public SyncReconcileResult reconcileConfirmingPaymentByOrderId(String orderId) {
+    public SyncReconcileResult reconcileConfirmingPaymentByOrderId(String orderId, boolean confirmRejectedAsNotFound) {
         Payment payment = paymentRepository.findByOrderId(orderId).orElse(null);
         if (payment == null || payment.getStatus() != PaymentStatus.CONFIRMING) {
             return new SyncReconcileResult(payment == null ? null : payment.getId(), false);
@@ -127,7 +153,7 @@ public class PaymentRecoveryService {
 
         // 조회/환불 RestClientException 은 recover 내부에서 흡수(CONFIRMING 유지)하므로 여기서 잡을 필요가 없다.
         // 그 외 예외만 전파된다(기존 동기 시맨틱 보존).
-        recover(payment.getId());
+        recover(payment.getId(), confirmRejectedAsNotFound);
 
         Payment resolved = paymentRepository.findByOrderId(orderId).orElse(payment);
         return new SyncReconcileResult(resolved.getId(), true);

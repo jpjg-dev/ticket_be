@@ -274,7 +274,7 @@ public class DataInitializer implements ApplicationRunner {
 
             Payment payment = paymentRepository.save(new Payment(group, amount, now, "perf-mypage-order-" + sequence));
             // 개발 이력 fixture는 한 번 샘플링한 기준 시각으로 전체 상태 이력을 구성한다.
-            payment.confirming(now);
+            payment.confirming("perf-mypage-paykey-" + sequence, now);
             payment.approve("perf-mypage-paykey-" + sequence, "CARD", "DONE", now);
             group.confirmWith(reservations);
         }
@@ -360,14 +360,14 @@ public class DataInitializer implements ApplicationRunner {
         Payment payment = paymentRepository.save(new Payment(group, amount, now, orderId));
 
         if (seed.status == ReservationGroupStatus.CONFIRMED) {
-            payment.confirming(now);
+            payment.confirming("paykey-" + orderId, now);
             payment.approve("paykey-" + orderId, "CARD", "DONE", now);
             group.confirmWith(reservations);
             if (bookedSeatIds != null) {
                 seatsForGroup.forEach(seat -> bookedSeatIds.add(seat.getId()));
             }
         } else if (seed.status == ReservationGroupStatus.CANCELED) {
-            payment.confirming(now);
+            payment.confirming("paykey-" + orderId, now);
             payment.approve("paykey-" + orderId, "CARD", "DONE", now);
             group.confirmWith(reservations);
 

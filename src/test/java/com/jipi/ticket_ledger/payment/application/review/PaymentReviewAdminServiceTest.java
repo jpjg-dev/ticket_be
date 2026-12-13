@@ -187,7 +187,7 @@ class PaymentReviewAdminServiceTest {
         Reservation reservation = new Reservation(seat, group, NOW.minusSeconds(600));
         Payment payment = new Payment(group, 100000, NOW.minusSeconds(600), "order-review", "KRW");
         ReflectionTestUtils.setField(payment, "id", PAYMENT_ID);
-        payment.confirming(NOW.minusSeconds(300));
+        payment.confirming("pay-key", NOW.minusSeconds(300));
         payment.holdForConfirmReview(PaymentReviewReason.ORDER_ID_MISMATCH);
         return new Fixture(payment, reservation);
     }
@@ -204,7 +204,7 @@ class PaymentReviewAdminServiceTest {
         group.confirm();
         Payment payment = new Payment(group, 100000, NOW.minusSeconds(900), "order-cancel-review", "KRW");
         ReflectionTestUtils.setField(payment, "id", PAYMENT_ID);
-        payment.confirming(NOW.minusSeconds(800));
+        payment.confirming("pay-key", NOW.minusSeconds(800));
         payment.approve("pay-key-review", "CARD", "DONE", NOW.minusSeconds(790));
         payment.startCanceling(NOW.minusSeconds(120));
         payment.holdForCancelReview(PaymentReviewReason.PG_RESPONSE_MISMATCH);

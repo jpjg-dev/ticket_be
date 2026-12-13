@@ -69,6 +69,8 @@ class PaymentRecoveryTransactionServiceTest {
         RecoverySnapshot snapshot = transactionService.loadRecoverySnapshot(10L);
 
         assertEquals("order-1", snapshot.orderId());
+        assertEquals("pay-key-1", snapshot.requestedPaymentKey());
+        assertEquals(NOW.minusSeconds(1), snapshot.confirmingAt());
         assertEquals(11000, snapshot.expectedAmount());
         assertEquals("KRW", snapshot.currency());
         assertEquals(true, snapshot.reservationHeld());
@@ -227,7 +229,7 @@ class PaymentRecoveryTransactionServiceTest {
 
     private Payment confirmingPayment(ReservationGroup group, String orderId) {
         Payment payment = new Payment(group, 10000, NOW, orderId, "KRW");
-        payment.confirming(NOW.minusSeconds(1));
+        payment.confirming("pay-key-1", NOW.minusSeconds(1));
         return payment;
     }
 

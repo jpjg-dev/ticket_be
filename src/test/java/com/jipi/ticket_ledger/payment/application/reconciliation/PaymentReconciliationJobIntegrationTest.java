@@ -157,7 +157,7 @@ class PaymentReconciliationJobIntegrationTest extends PostgresTestContainerSuppo
         User user = new User(orderId + "@test.com", "encoded-password", "tester", APPROVED_AT.minusSeconds(600));
         ReservationGroup group = new ReservationGroup(user, APPROVED_AT.minusSeconds(600), APPROVED_AT.plusSeconds(600));
         Payment payment = new Payment(group, 10_000, APPROVED_AT.minusSeconds(600), orderId, "KRW");
-        payment.confirming(APPROVED_AT.minusSeconds(10));
+        payment.confirming("pay-key", APPROVED_AT.minusSeconds(10));
         payment.approve(paymentKey, "CARD", "DONE", APPROVED_AT);
         group.confirm();
         entityManager.persist(user);

@@ -89,7 +89,7 @@ class ReservationExpirationTransactionServiceTest {
     @DisplayName("expireGroup: CONFIRMING 결제는 보정 스케줄러에 맡기고 건너뛴다")
     void skipsConfirmingPayment() {
         Fixture fixture = createFixture(12L);
-        fixture.payment().confirming(java.time.Instant.now());
+        fixture.payment().confirming("pay-key", java.time.Instant.now());
         when(paymentRepository.findByReservationGroupIdForUpdate(12L)).thenReturn(Optional.of(fixture.payment()));
         when(reservationGroupRepository.findByIdForUpdate(12L)).thenReturn(Optional.of(fixture.group()));
 
@@ -105,7 +105,7 @@ class ReservationExpirationTransactionServiceTest {
     @DisplayName("expireGroup: CONFIRM_REVIEW 결제는 관리자 종결 대상이라 건너뛴다(좌석 HELD 유지)")
     void skipsConfirmReviewPayment() {
         Fixture fixture = createFixture(14L);
-        fixture.payment().confirming(java.time.Instant.now());
+        fixture.payment().confirming("pay-key", java.time.Instant.now());
         fixture.payment().holdForConfirmReview(PaymentReviewReason.UNKNOWN_PG_STATUS);
         when(paymentRepository.findByReservationGroupIdForUpdate(14L)).thenReturn(Optional.of(fixture.payment()));
         when(reservationGroupRepository.findByIdForUpdate(14L)).thenReturn(Optional.of(fixture.group()));

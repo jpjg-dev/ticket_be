@@ -186,7 +186,7 @@ class PaymentReviewAdminIntegrationTest extends PostgresTestContainerSupport {
             ReservationGroup group = new ReservationGroup(base.user(), now.minusSeconds(900), now.minusSeconds(60));
             Reservation reservation = new Reservation(seat, group, now.minusSeconds(900));
             Payment payment = new Payment(group, 100_000, now.minusSeconds(900), "order-" + suffix);
-            payment.confirming(confirmingAt);
+            payment.confirming("pay-key", confirmingAt);
             payment.holdForConfirmReview(PaymentReviewReason.ORDER_ID_MISMATCH);
             persistAll(base.user(), base.event(), base.schedule(), seat, group, reservation, payment);
             return new Ids(payment.getId(), group.getId(), reservation.getId(), seat.getId());
@@ -205,7 +205,7 @@ class PaymentReviewAdminIntegrationTest extends PostgresTestContainerSupport {
             reservation.confirm();
             group.confirm();
             Payment payment = new Payment(group, 100_000, now.minusSeconds(1200), "order-" + suffix);
-            payment.confirming(confirmingAt);
+            payment.confirming("pay-key", confirmingAt);
             payment.approve("pay-key-" + suffix, "CARD", "DONE", confirmingAt.plusSeconds(1));
             payment.startCanceling(cancelingAt);
             payment.holdForCancelReview(PaymentReviewReason.PG_RESPONSE_MISMATCH);
@@ -223,7 +223,7 @@ class PaymentReviewAdminIntegrationTest extends PostgresTestContainerSupport {
             ReservationGroup group = new ReservationGroup(base.user(), now.minusSeconds(900), now.plusSeconds(300));
             Reservation reservation = new Reservation(seat, group, now.minusSeconds(900));
             Payment payment = new Payment(group, 100_000, now.minusSeconds(900), "order-" + suffix);
-            payment.confirming(confirmingAt);
+            payment.confirming("pay-key", confirmingAt);
             persistAll(base.user(), base.event(), base.schedule(), seat, group, reservation, payment);
         });
     }

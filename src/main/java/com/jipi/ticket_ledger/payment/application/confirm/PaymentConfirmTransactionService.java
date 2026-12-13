@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -57,13 +58,20 @@ public class PaymentConfirmTransactionService {
         }
 
         if (payment.getStatus() == PaymentStatus.CONFIRMING) {
+            // 처음 요청한 키로만 다시 들어올 수 있다. 저장된 키가 없는 기존 행(V14 전)은 확인할 수 없어 거절하고 보정에 맡긴다.
+            if (!Objects.equals(payment.getRequestedPaymentKey(), paymentKey)) {
+                log.warn("event={} orderId={} paymentId={} reservationGroupId={} reason={} paymentKeyMasked={}",
+                        LogEvents.PAYMENT_CONFIRM_REJECT, orderId, payment.getId(), reservationGroupId,
+                        "CONFIRMING_PAYMENT_KEY_MISMATCH", PaymentLogFormatter.maskPaymentKey(paymentKey));
+                throw new ConfirmingPaymentKeyMismatchException();
+            }
             return ConfirmingPayment.from(payment);
         }
 
         Instant confirmingAt = clock.instant();
         paymentConfirmValidator.validate(paymentKey, orderId, amount, payment, reservations, confirmingAt);
 
-        payment.confirming(confirmingAt);
+        payment.confirming(paymentKey, confirmingAt);
         return ConfirmingPayment.from(payment);
     }
 

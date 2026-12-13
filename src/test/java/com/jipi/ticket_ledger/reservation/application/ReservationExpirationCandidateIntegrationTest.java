@@ -179,7 +179,7 @@ class ReservationExpirationCandidateIntegrationTest extends PostgresTestContaine
         ReservationGroup blockedGroup = new ReservationGroup(user, now.minusSeconds(300), now.minusSeconds(120));
         Reservation blockedReservation = new Reservation(blockedSeat, blockedGroup, now.minusSeconds(300));
         Payment blockedPayment = new Payment(blockedGroup, 100_000, now.minusSeconds(300), "blocked-order");
-        blockedPayment.confirming(now.minusSeconds(130));
+        blockedPayment.confirming("pay-key", now.minusSeconds(130));
         if (confirmReview) {
             blockedPayment.holdForConfirmReview(PaymentReviewReason.ORDER_ID_MISMATCH);
         }

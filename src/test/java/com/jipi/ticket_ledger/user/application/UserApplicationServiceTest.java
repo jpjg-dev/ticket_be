@@ -211,7 +211,7 @@ class UserApplicationServiceTest {
         List<Reservation> reservations = createReservations(user, reservationGroup, now, occurredAt, seatNumbers);
         Payment payment = new Payment(reservationGroup, 200000, occurredAt, "order-" + paymentId, "KRW");
         ReflectionTestUtils.setField(payment, "id", paymentId);
-        payment.confirming(java.time.Instant.now());
+        payment.confirming("pay-key", java.time.Instant.now());
         payment.approve("payment-key-" + paymentId, "CARD", "DONE", java.time.Instant.now());
         reservations.forEach(reservation -> {
             reservation.confirm();

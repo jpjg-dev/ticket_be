@@ -42,7 +42,14 @@ public class PaymentConfirmService {
             log.warn("event={} orderId={} paymentId={} reservationGroupId={} reason={}",
                     LogEvents.PAYMENT_CONFIRM_REJECT, confirmingPayment.orderId(), confirmingPayment.paymentId(),
                     confirmingPayment.reservationGroupId(), "PG_CONFIRM_FALLBACK_LOOKUP");
-            PaymentGatewayPayment lookupApproval = confirmPaymentStatus(paymentKey, confirmingPayment.orderId());
+            PaymentGatewayPayment lookupApproval;
+            try {
+                lookupApproval = paymentGateway.getPaymentByPaymentKey(paymentKey);
+            } catch (PaymentGatewayException lookupException) {
+                // 호출자는 "승인 API 가 뭐라고 답했는지"로 다음 판단을 하므로 조회 예외로 덮지 않는다(#105).
+                confirmException.addSuppressed(lookupException);
+                throw confirmException;
+            }
             if (PaymentPgApprovalValidator.isApprovedLookup(confirmingPayment, lookupApproval)) {
                 return paymentConfirmTransactionService.applyApproved(confirmingPayment, lookupApproval);
             }
@@ -60,12 +67,5 @@ public class PaymentConfirmService {
                 confirmingPayment.totalAmountWithVat(),
                 Payment.confirmIdempotencyKey(confirmingPayment.orderId())
         );
-    }
-
-    private PaymentGatewayPayment confirmPaymentStatus(String paymentKey, String orderId) {
-        if (paymentKey != null && !paymentKey.isBlank()) {
-            return paymentGateway.getPaymentByPaymentKey(paymentKey);
-        }
-        return paymentGateway.getPaymentByOrderId(orderId);
     }
 }

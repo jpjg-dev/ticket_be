@@ -137,8 +137,13 @@ toss:
     # 거래 조회(GET /v1/transactions)는 문서상 최대 60초가 걸린다(#101 대사 배치 전용).
     transactions-read-timeout: 60s
 
-# PG 거래 대사(#101). 스케줄러는 기본 꺼 두고 운영 프로필에서 켠다.
 payment:
+  recovery-scheduler:
+    # 승인 요청 후 이 시간이 지나면 PG 조회의 "존재하지 않는 결제"를 실패로 확정한다(#105).
+    # 토스 문서의 결제 유효 시간은 승인 API 설명이 10분, Payment 상태 EXPIRED 설명이 30분이라 긴 쪽(30분)에
+    # 마지막 순간에 받은 승인의 처리 시간 여유 10분을 더한다.
+    payment-not-found-fail-after: 40m
+  # PG 거래 대사(#101). 스케줄러는 기본 꺼 두고 운영 프로필에서 켠다.
   reconciliation:
     chunk-size: 100
     page-size: 100

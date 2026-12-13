@@ -46,6 +46,7 @@ class PaymentRecoverySchedulerIsolationTest {
             .withPropertyValues(
                     "app.scheduling.enabled=true",
                     "payment.recovery-scheduler.grace-ms=0",
+                    "payment.recovery-scheduler.payment-not-found-fail-after=30m",
                     "payment.recovery-scheduler.batch-size=20",
                     "payment.recovery-scheduler.fixed-delay-ms=10",
                     "queue.admission.fixed-delay-ms=20",

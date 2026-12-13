@@ -1,10 +1,12 @@
 package com.jipi.ticket_ledger.payment.application;
 
 import com.jipi.ticket_ledger.payment.application.cancel.PaymentCancelService;
+import com.jipi.ticket_ledger.payment.application.confirm.ConfirmingPaymentKeyMismatchException;
 import com.jipi.ticket_ledger.payment.application.confirm.PaymentConfirmService;
 import com.jipi.ticket_ledger.payment.application.model.PaymentStatusResult;
 import com.jipi.ticket_ledger.payment.application.model.ReadyPaymentResult;
 import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayException;
+import com.jipi.ticket_ledger.payment.application.port.out.PaymentGatewayPaymentNotFoundException;
 import com.jipi.ticket_ledger.payment.application.recovery.PaymentRecoveryService;
 import com.jipi.ticket_ledger.payment.domain.Payment;
 import com.jipi.ticket_ledger.payment.domain.PaymentStatus;
@@ -41,8 +43,13 @@ public class PaymentService {
         try {
             Payment payment = paymentConfirmService.confirm(paymentKey, orderId, amount);
             return paymentQueryService.getPaymentStatusResult(payment.getId());
+        } catch (ConfirmingPaymentKeyMismatchException e) {
+            // 다른 결제키의 재진입은 이 요청이 만든 회색지대가 아니다. PG 를 조회하지 않고 그대로 거절한다(#105).
+            throw e;
         } catch (PaymentGatewayException | IllegalStateException e) {
-            PaymentRecoveryService.SyncReconcileResult result = paymentRecoveryService.reconcileConfirmingPaymentByOrderId(orderId);
+            // 승인 API 자체가 "없는 결제"라고 답했는지를 넘겨, 보정이 유효 시간을 기다리지 않고 끝낼 수 있게 한다.
+            PaymentRecoveryService.SyncReconcileResult result = paymentRecoveryService.reconcileConfirmingPaymentByOrderId(
+                    orderId, e instanceof PaymentGatewayPaymentNotFoundException);
             if (!result.handled()) {
                 throw e;
             }

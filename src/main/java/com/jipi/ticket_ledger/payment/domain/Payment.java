@@ -52,8 +52,14 @@ public class Payment {
     @Column(nullable = false, unique = true, length = 100)
     private String orderId;
 
+    // PG 응답을 검증한 뒤에만 채운다(approve).
     @Column(unique = true, length = 200)
     private String paymentKey;
+
+    // 승인 요청 때 받은, 아직 검증되지 않은 결제키(#105). 유니크가 아니다 — 남의 키를 적어 그 사람의 승인을 막지 못하게.
+    // V14 전이거나 배포 중 구버전 인스턴스가 만든 CONFIRMING 행은 null 이다.
+    @Column(length = 200)
+    private String requestedPaymentKey;
 
     @Column(length = 50)
     private String pgStatus;
@@ -110,12 +116,16 @@ public class Payment {
         return this.totalAmount;
     }
 
-    public void confirming(Instant confirmingAt) {
+    public void confirming(String requestedPaymentKey, Instant confirmingAt) {
         if (this.status != PaymentStatus.READY) {
             throw new IllegalStateException("결제 대기 상태에서만 승인 진행 상태로 변경할 수 있습니다.");
         }
+        if (requestedPaymentKey == null || requestedPaymentKey.isBlank()) {
+            throw new IllegalArgumentException("결제키는 필수입니다.");
+        }
         Objects.requireNonNull(confirmingAt, "승인 진행 시각은 필수입니다.");
         this.status = PaymentStatus.CONFIRMING;
+        this.requestedPaymentKey = requestedPaymentKey;
         this.confirmingAt = confirmingAt;
     }
 

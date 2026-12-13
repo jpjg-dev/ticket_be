@@ -217,7 +217,7 @@ class PaymentServiceTest {
         assertThrows(IllegalStateException.class,
                 () -> payment.approve("pay-key-direct", "CARD", "DONE", NOW));
 
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         assertEquals(PaymentStatus.CONFIRMING, payment.getStatus());
         assertNotNull(payment.getConfirmingAt());
 
@@ -253,7 +253,7 @@ class PaymentServiceTest {
     void confirmPaymentAlreadyApproved() {
         Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
         Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-confirm-3", "KRW");
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         payment.approve("pay-key-3", "CARD", "DONE", NOW);
         reservation.getReservationGroup().confirm();
         reservation.confirm();
@@ -426,7 +426,7 @@ class PaymentServiceTest {
         Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-7");
         ReflectionTestUtils.setField(payment, "id", 1L);
 
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         payment.approve("pay-key-3", "CARD", "DONE", NOW);
         reservation.getReservationGroup().confirm();
         reservation.confirm();
@@ -466,7 +466,7 @@ class PaymentServiceTest {
         Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
         Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-owner");
         ReflectionTestUtils.setField(payment, "id", 1L);
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         payment.approve("pay-key-owner", "CARD", "DONE", NOW);
         reservation.getReservationGroup().confirm();
         reservation.confirm();
@@ -502,7 +502,7 @@ class PaymentServiceTest {
         Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
         Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-9");
         ReflectionTestUtils.setField(payment, "id", 1L);
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         payment.approve("pay-key-9", "CARD", "DONE", NOW);
         reservation.getReservationGroup().confirm();
         reservation.confirm();
@@ -526,7 +526,7 @@ class PaymentServiceTest {
         Reservation reservation = createPendingReservationWithHeldSeat(NOW.plusSeconds(600));
         Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-10");
         ReflectionTestUtils.setField(payment, "id", 1L);
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         payment.approve("pay-key-10", "CARD", "DONE", NOW);
         reservation.getReservationGroup().confirm();
         reservation.confirm();

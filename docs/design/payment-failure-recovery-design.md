@@ -46,8 +46,8 @@ confirm 진입 시 `READY -> CONFIRMING`을, 취소 진입 시 `APPROVED -> CANC
 | 계층 | 언제 | 무엇 | 비고 |
 | --- | --- | --- | --- |
 | 동기 — confirm 서비스 | 코드 살아있음 | confirm PG 호출이 `RestClientException`이면 `paymentKey`로 PG 최종 조회 → `DONE`이면 내부 상태 확정 | `PaymentConfirmService`에서 처리 |
-| 동기 — confirm 재진입 | 코드 살아있음 | `CONFIRMING`이면 같은 멱등키로 confirm 재호출, `APPROVED`면 기존 결과 재사용 | 중복 완료 요청 방어 |
-| 동기 — 컨트롤러 최종 조회 | 코드 살아있음 | confirm이 `PaymentGatewayException`/`IllegalStateException`으로 빠져나오면, 결제가 `CONFIRMING`일 때만 보정 로직을 즉시 1회 적용. 해소되면 그 상태, 아니면 `CONFIRMING` 응답 후 스케줄러 위임 | `PaymentApiController` try-catch → `PaymentRecoveryService.reconcileConfirmingPaymentByOrderId`. `CONFIRMING`이 아니면(정상 비즈니스 거절) 원래 예외 전파 |
+| 동기 — confirm 재진입 | 코드 살아있음 | `CONFIRMING`이면 처음과 같은 결제키일 때만 같은 멱등키로 confirm 재호출, `APPROVED`면 기존 결과 재사용 | 중복 완료 요청 방어. 다른 결제키는 PG 호출 없이 `409`(#105) |
+| 동기 — 컨트롤러 최종 조회 | 코드 살아있음 | confirm이 `PaymentGatewayException`/`IllegalStateException`으로 빠져나오면, 결제가 `CONFIRMING`일 때만 보정 로직을 즉시 1회 적용. 해소되면 그 상태, 아니면 `CONFIRMING` 응답 후 스케줄러 위임 | `PaymentService.confirmPaymentResult` try-catch → `PaymentRecoveryService.reconcileConfirmingPaymentByOrderId`. `CONFIRMING`이 아니면(정상 비즈니스 거절) 원래 예외 전파 |
 | 동기 — cancel 서비스 | 코드 살아있음 | 취소 PG 호출이 `RestClientException`이면 `paymentKey`로 조회 폴백. 취소·조회 모두 미확정이면 `CANCELING` 유지 후 `200`(예외 아님) | `PaymentCancelService`에서 처리 |
 | 동기 — cancel 재진입 | 코드 살아있음 | 이미 `CANCELING`이면 추가 마킹 없이 같은 멱등키로 재취소, 이미 `CANCELED`면 즉시 멱등 종료(외부 호출 없음) | 중복 취소 요청 방어 |
 | 비동기 — 보정 스케줄러 | 크래시 등으로 동기 복구 불가 | 나중에 DB 스캔 → PG 재조회 → 수렴. 한 주기에서 confirm 배치 → cancel 배치 → backlog gauge 순차 처리 | 최종 일관성 보장 |
@@ -80,7 +80,7 @@ Tx2에서 커밋 실패/크래시 시 결제는 `CANCELING`에 남고, 다음 �
 
 ## 보정 스케줄러 설계
 
-스케줄러(`PaymentRecoveryScheduler.recoverGrayZonePayments`)는 한 주기에서 **confirm 배치 → cancel 배치 → backlog gauge 갱신**을 순차 실행합니다. Spring 기본 `TaskScheduler`가 단일 스레드라 `@Scheduled`를 쪼개도 직렬로 돌기 때문에, 두 배치와 게이지 갱신을 각각 예외로 격리해 하나의 실패가 나머지를 건너뛰지 않게 합니다. 설정 노브 `payment.recovery-scheduler.{grace-ms, batch-size, fixed-delay-ms}`는 두 배치가 공유합니다(취소 전용 노브는 두지 않았습니다).
+스케줄러(`PaymentRecoveryScheduler.recoverGrayZonePayments`)는 한 주기에서 **confirm 배치 → cancel 배치 → backlog gauge 갱신**을 순차 실행합니다. Spring 기본 `TaskScheduler`가 단일 스레드라 `@Scheduled`를 쪼개도 직렬로 돌기 때문에, 두 배치와 게이지 갱신을 각각 예외로 격리해 하나의 실패가 나머지를 건너뛰지 않게 합니다. 설정 노브 `payment.recovery-scheduler.{grace-ms, batch-size, fixed-delay-ms}`는 두 배치가 공유합니다(취소 전용 노브는 두지 않았습니다). `payment-not-found-fail-after`(0 초과, 필수)는 confirm 배치에만 쓰며, 이유는 아래 "존재하지 않는 결제" 항목에 있습니다.
 
 `grace-ms`, `batch-size`, `fixed-delay-ms`는 모두 필수이며 각각 `0 이상`, `1 이상`, `1 이상`의 밀리초/건수 값으로 검증합니다. Docker 환경변수 계약은 `PAYMENT_RECOVERY_SCHEDULER_GRACE_MS`와 `PAYMENT_RECOVERY_SCHEDULER_FIXED_DELAY_MS`를 유지하며, `perf` 프로필은 이 두 값과 자신의 `batch-size: 10`을 함께 사용합니다.
 
@@ -96,15 +96,19 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
 - `grace = 1분`: 정상 confirm/cancel은 수초 안에 끝나므로, 진행 중 요청과 보정 스케줄러가 과하게 겹치지 않도록 둔 완충 시간입니다(두 배치 공유).
 - 스케줄러는 최종 반영 직전에 `Payment` row를 다시 잠그고 각각 `CONFIRMING`/`CANCELING` 상태인지 재확인합니다.
 
-### 2. 조회 키 — confirm=`orderId`, cancel=`paymentKey`
+### 2. 조회 키 — 둘 다 `paymentKey`, 키가 없는 기존 confirm 행만 `orderId`
 
-- confirm 보정: `orderId`는 ready 시점에 저장되어 항상 살아남습니다. `paymentKey`는 PG 재조회 응답에서 얻습니다. 멱등키 `"confirm:" + orderId`는 deterministic이라 재호출해도 안전합니다(15일 윈도우 = 안전 상한).
+- confirm 보정: `READY -> CONFIRMING`을 커밋할 때 요청받은 결제키를 `requested_payment_key`에 저장하고, 보정은 이 키로 PG를 조회합니다(#105).
+  - **왜 저장하나**: 예전에는 키를 저장하지 않고 `orderId`로만 조회했습니다. 그래서 가짜 키나 다른 주문의 키로 승인을 요청하면 우리 주문의 PG 결제가 없어 조회가 계속 404였고, 결제는 `CONFIRMING`에, 좌석은 `HELD`에 끝없이 묶였습니다.
+  - **왜 `payment_key`가 아닌가**: 검증 전 값을 유니크 컬럼에 넣으면, 남의 결제키를 먼저 적어 그 사람의 정상 승인을 유니크 위반으로 막을 수 있습니다. `payment_key`는 PG 응답을 검증한 뒤(`approve`)에만 채우고, `requested_payment_key`에는 유니크를 걸지 않습니다.
+  - V14 전이거나 배포 중 구버전 인스턴스가 만든 `CONFIRMING` 행은 키가 없습니다. 지금처럼 `orderId`로 조회하고, 404여도 자동으로 끝내지 않습니다. 배포 뒤 `status = 'CONFIRMING' AND requested_payment_key IS NULL`인 오래된 행이 있으면 PG 관리 화면에서 확인합니다.
+- confirm 멱등키 `"confirm:" + orderId`는 deterministic이라 재호출해도 안전합니다(15일 윈도우 = 안전 상한).
 - cancel 보정: 취소 대상은 이미 `APPROVED`를 거쳤으므로 `paymentKey`가 존재합니다. `paymentKey`로 PG를 조회하고, 재취소 멱등키 `"cancel:" + paymentId`를 사용자 취소·보정 재취소·confirm 보정 환불이 **공유**합니다(아래 트레이드오프 3).
 
 ### 3. 락은 PG 조회 밖에서
 
 ```text
-[락 없음] PG 상태 조회(confirm=orderId, cancel=paymentKey)  // 외부 호출
+[락 없음] PG 상태 조회(paymentKey, 키가 없는 기존 confirm 행은 orderId)  // 외부 호출
 [락]      상태 재확인(CONFIRMING?/CANCELING?) → 적용/환불/재취소  // 짧게만 락
 ```
 
@@ -116,14 +120,17 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
 
 | PG 조회 | 필드 일치 | 좌석 | 액션 |
 | --- | --- | --- | --- |
+| 상태 무관 | 저장된 결제키로 조회했는데 다른 주문의 결제 | - | `FAIL`: 우리 결제만 `CONFIRMING -> FAILED` + 좌석 release. **그 결제는 취소·환불하지 않음** |
 | `DONE` | `orderId`+금액+통화 일치 | 보류 유효(그룹·예약 `PENDING`, 좌석 `HELD`, 보류 시간 무관) | `APPROVE`: `CONFIRMING -> APPROVED` (내정립) |
 | `DONE` | `orderId`+금액+통화 일치 | 실제로 `HELD` 아님(방어 분기) | `REFUND_THEN_FAIL(SEAT_UNAVAILABLE)`: 환불 → `CONFIRMING -> FAILED`. 우리 예약이 아직 `PENDING`일 때만 예약 만료 + 좌석 release(다른 예약의 보류는 건드리지 않음). 건너뛴 전이는 `log.error` |
 | `DONE` | `orderId` 일치, 금액/통화 불일치 | - | `HOLD_MANUAL(PG_AMOUNT_MISMATCH)`: 자동 환불 없이 `CONFIRMING -> CONFIRM_REVIEW` 격리, 좌석 `HELD` 유지 |
-| `DONE` | `orderId` 불일치 | - | `HOLD_MANUAL(ORDER_ID_MISMATCH)`: 락 + 재확인 후 `CONFIRMING -> CONFIRM_REVIEW` 격리, PG 재조회 중단 |
+| `DONE` | `orderId` 불일치(키가 없는 기존 행의 `orderId` 조회, 또는 응답의 결제키가 요청과 다름) | - | `HOLD_MANUAL(ORDER_ID_MISMATCH)`: 락 + 재확인 후 `CONFIRMING -> CONFIRM_REVIEW` 격리, PG 재조회 중단 |
 | `READY` / `IN_PROGRESS` / `WAITING_FOR_DEPOSIT` | - | - | `RETRY_LATER`: `CONFIRMING` 유지 후 다음 주기 재조회 |
 | `ABORTED` / `EXPIRED` / `CANCELED` | - | - | `FAIL`: `CONFIRMING -> FAILED` + 좌석 release |
 | 알 수 없는 상태 | - | - | `HOLD_MANUAL(UNKNOWN_PG_STATUS)`: 동일하게 `CONFIRM_REVIEW` 격리 |
-| 불명(PG 미응답) | - | - | 보류, 다음 주기 |
+| 404 `NOT_FOUND_PAYMENT` | 저장된 결제키 있음 + (승인 API도 같은 응답 또는 승인 요청 후 40분 경과) | - | `FAIL`: `CONFIRMING -> FAILED` + 좌석 release(`RecoveryPolicy.canFailAsNotFound`) |
+| 404 `NOT_FOUND_PAYMENT` | 위 조건에 안 맞음 | - | 보류, 다음 주기 |
+| 불명(PG 미응답, 인증 오류, 429, 5xx, 다른 4xx, 해석할 수 없는 본문) | - | - | 보류, 다음 주기 |
 
 **cancel — `PaymentCancelPolicy.decide`**
 
@@ -145,7 +152,13 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
   - 자동 환불로 덮으면 가격 버그가 묻히므로 `CONFIRM_REVIEW`로 격리하고, 사람이 원인을 보고 종결합니다.
   - 정상 승인 경로에서는 `PaymentPgApprovalValidator`가 불일치를 거절합니다. 그러면 컨트롤러 동기 재조회가 같은 보정 결정으로 격리합니다.
   - 사유 값은 `V10__add_pg_amount_mismatch_review_reason.sql`에서 CHECK에 추가했습니다.
-- **`orderId` 불일치**는 우리 결제건 여부 자체가 의심스러워(다른 주문 환불 위험) 자동 환불/실패를 하지 않고 `CONFIRM_REVIEW`로 격리한 뒤 알립니다. `orderId`로 조회하는 한 현실적으로 거의 발생하지 않는 방어 분기입니다.
+- **다른 주문의 결제키(#105)**: 승인 요청과 재진입은 저장된 키로만 하고 PG 결제의 주문번호는 바뀌지 않으므로, 저장된 키가 다른 주문의 결제라면 우리 주문이 그 키로 승인됐을 수 없습니다. 그래서 우리 결제만 실패로 끝냅니다. 그 결제는 다른 사람의 것이므로 환불 분기를 타지 않습니다.
+- **존재하지 않는 결제(#105)**: 승인된 결제를 `FAILED`로 만들지 않도록 조회 404 하나로는 끝내지 않습니다.
+  - 확정으로 보는 응답은 HTTP 404이면서 본문 코드가 `NOT_FOUND_PAYMENT`인 경우뿐입니다([토스 에러 코드](https://docs.tosspayments.com/reference/error-codes)).
+  - 토스 문서는 두 조회 API를 "승인된 결제"의 조회로 설명하고, 승인 전 결제도 조회되는지는 정하지 않습니다. 승인 타임아웃 직후의 404는 아직 처리 중이라는 뜻일 수 있습니다.
+  - 그래서 승인 API도 같은 키를 없는 결제라고 답했거나, 승인 요청 후 `payment.recovery-scheduler.payment-not-found-fail-after`(40분)가 지나 더는 승인될 수 없을 때만 끝냅니다. 토스 문서의 유효 시간은 승인 API 설명이 10분, `EXPIRED` 상태 설명이 30분이라, 긴 쪽에 마지막 순간에 받은 승인의 처리 시간 여유 10분을 더했습니다.
+  - 결제키는 조회 주소의 경로에 들어갑니다. `..`이나 `/`처럼 주소를 바꾸는 값은 조회가 확정 응답을 받지 못하므로 승인 요청에서 `400`으로 거절합니다(`ConfirmPaymentRequest`).
+- **그 밖의 `orderId` 불일치**는 우리 결제건 여부 자체가 의심스러워(다른 주문 환불 위험) 자동 환불/실패를 하지 않고 `CONFIRM_REVIEW`로 격리한 뒤 알립니다. 저장된 결제키가 없는 기존 행 등에서만 남는 방어 분기입니다.
 - **`REVERT` 없음**: cancel 결정에는 `CANCELING -> APPROVED` 복귀가 없습니다. 탈출구는 `FINALIZE`(→`CANCELED`), `HOLD_MANUAL`(→`CANCEL_REVIEW` 격리), `CANCEL_AGAIN`(→`CANCELING` 유지)뿐입니다.
 - **전액 취소 확정 기준**: 본 시스템은 부분 취소를 제공하지 않습니다. PG 상태가 `CANCELED` 또는 `PARTIAL_CANCELED`여도 `paymentKey`·원결제 금액·통화가 일치하고 `balanceAmount=0`인 경우에만 전액 환불로 확정합니다. 잔액이 남거나 불명확하면 `CANCEL_REVIEW`로 격리하고 `BOOKED`를 유지합니다(트레이드오프 4).
 
@@ -251,6 +264,7 @@ CONSTRAINT payments_review_status_reason_check   -- REVIEW 상태면 사유 필�
 
 - `confirming_at`/`canceling_at`은 각각 회색지대 진입 시각으로 grace 판정에 쓰며 둘 다 `timestamptz`입니다. 통합 전에는 `canceling_at`만 `timestamp`(시간대 없음)여서, 두 컬럼을 한 SQL 식(CASE 정렬)에서 섞으면 DB 세션 타임존만큼(Asia/Seoul이면 9시간) 어긋났습니다(#76에서 발견해 `timestamptz`로 통일, 기존 값은 UTC 벽시계라 `AT TIME ZONE 'UTC'`로 해석). 이제 수동 확인 목록은 한 쿼리에서 `CASE` 진입 시각 순으로 정렬하며, 세션 타임존을 Asia/Seoul로 둔 통합 테스트(`PaymentReviewAdminIntegrationTest`)가 이 회귀를 막습니다. `payments`에 시간대 없는 시각 컬럼이 없다는 것은 `PaymentManualReviewMigrationIntegrationTest`가 확인합니다.
 - 수동 확인 종결 감사 테이블 `payment_manual_resolution_audit`(`(payment_id, resolved_at)` 인덱스)과 `payment_event_audit.source`의 `MANUAL` 값도 같은 파일에 있습니다.
+- **요청 결제키(`V14__add_payment_requested_payment_key.sql`)**: 승인 요청 때 받은, 아직 검증되지 않은 키를 `requested_payment_key`(nullable, 유니크 아님)에 저장합니다. 이유는 위 [조회 키](#2-조회-키--둘-다-paymentkey-키가-없는-기존-confirm-행만-orderid) 절을 봅니다.
 - **금액 스냅샷(`V6__add_payment_amount_snapshot.sql`)**:
   - `amount`(좌석 합계, 부가세 제외) 옆에 `vat_amount`, `total_amount`를 `NOT NULL`로 저장합니다. `CHECK (total_amount = amount + vat_amount)`도 겁니다.
   - `Payment` 생성자가 `PaymentAmount`로 한 번 계산해 저장합니다. 이후 승인 요청 금액, 승인 검증(요청·PG 응답 대조), 보정, 환불·취소, 이벤트, 수동 확인 목록은 모두 저장값(`totalAmountWithVat()`)을 씁니다.

@@ -321,7 +321,7 @@ class PaymentCancelTransactionServiceTest {
     private Payment approvedPayment(Reservation reservation) {
         Payment payment = new Payment(reservation.getReservationGroup(), 10000, NOW, "order-1", "KRW");
         ReflectionTestUtils.setField(payment, "id", PAYMENT_ID);
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         payment.approve("pay-key-1", "CARD", "DONE", NOW);
         return payment;
     }

@@ -107,7 +107,8 @@ class SeatHoldPolicyConsistencyTest {
         recoveryTransactionService = new PaymentRecoveryTransactionService(
                 paymentRepository, reservationRepository, paymentEventOutbox, clock);
         recoveryService = new PaymentRecoveryService(paymentRepository, paymentGateway, circuitState,
-                recoveryTransactionService, mock(PaymentCancelService.class), mock(PaymentRecoveryMetrics.class), clock);
+                recoveryTransactionService, mock(PaymentCancelService.class), mock(PaymentRecoveryMetrics.class),
+                new PaymentRecoverySchedulerProperties(60_000L, 20, 60_000L, java.time.Duration.ofMinutes(30)), clock);
     }
 
     /** 보류 시간이 이미 지났고(만료 60초 전), 승인 요청 진입(CONFIRMING)은 그 전에 일어난 결제. */
@@ -123,7 +124,7 @@ class SeatHoldPolicyConsistencyTest {
         reservation = new Reservation(seat, group, NOW.minusSeconds(360));
         payment = new Payment(group, 10000, NOW.minusSeconds(300), ORDER_ID);
         ReflectionTestUtils.setField(payment, "id", PAYMENT_ID);
-        payment.confirming(NOW.minusSeconds(120));
+        payment.confirming(PAYMENT_KEY, NOW.minusSeconds(120));
         assertTrue(group.isExpiredAt(NOW));
 
         when(paymentRepository.findById(PAYMENT_ID)).thenAnswer(invocation -> Optional.of(payment));
@@ -196,7 +197,7 @@ class SeatHoldPolicyConsistencyTest {
         int amount = payment.totalAmountWithVat();
         when(paymentGateway.confirm(PAYMENT_KEY, ORDER_ID, amount, "confirm:" + ORDER_ID)).thenReturn(done(amount));
         // 보정의 스냅샷(CONFIRMING, 보류 유효) 직후, PG 조회 사이에 사용자의 재시도 승인이 끼어든다.
-        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenAnswer(invocation -> {
+        when(paymentGateway.getPaymentByPaymentKey(PAYMENT_KEY)).thenAnswer(invocation -> {
             confirmService.confirm(PAYMENT_KEY, ORDER_ID, amount);
             return done(amount);
         });
@@ -215,7 +216,7 @@ class SeatHoldPolicyConsistencyTest {
     void retryAfterRecoveryApprovalIsIdempotent() {
         confirmingAfterHoldExpiry();
         int amount = payment.totalAmountWithVat();
-        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(amount));
+        when(paymentGateway.getPaymentByPaymentKey(PAYMENT_KEY)).thenReturn(done(amount));
 
         assertEquals(RecoveryOutcome.APPROVED, recoveryService.recover(PAYMENT_ID));
         Payment retried = confirmService.confirm(PAYMENT_KEY, ORDER_ID, amount);
@@ -231,7 +232,7 @@ class SeatHoldPolicyConsistencyTest {
     @DisplayName("금액 불일치: 보정은 환불하지 않고 CONFIRM_REVIEW(PG_AMOUNT_MISMATCH)로 격리하고 좌석은 HELD 로 둔다")
     void amountMismatchIsHeldForReviewWithoutRefund() {
         confirmingAfterHoldExpiry();
-        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(payment.totalAmountWithVat() + 1));
+        when(paymentGateway.getPaymentByPaymentKey(PAYMENT_KEY)).thenReturn(done(payment.totalAmountWithVat() + 1));
 
         RecoveryOutcome outcome = recoveryService.recover(PAYMENT_ID);
 
@@ -246,7 +247,7 @@ class SeatHoldPolicyConsistencyTest {
     @DisplayName("보정 APPROVE 의 부수효과: 보류 시간이 지난 CONFIRMING 을 승인 확정하고 RECOVERY 이벤트를 1회 남기며 PG 취소는 없다")
     void recoveryApproveAfterHoldExpiryHasFullSideEffects() {
         confirmingAfterHoldExpiry();
-        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(payment.totalAmountWithVat()));
+        when(paymentGateway.getPaymentByPaymentKey(PAYMENT_KEY)).thenReturn(done(payment.totalAmountWithVat()));
 
         RecoveryOutcome outcome = recoveryService.recover(PAYMENT_ID);
 
@@ -267,7 +268,7 @@ class SeatHoldPolicyConsistencyTest {
     void seatUnavailableRefundThenFailTransitionsOnlyHeldEntities() {
         confirmingAfterHoldExpiry();
         seat.release(); // 드리프트: CONFIRMING 인데 좌석이 AVAILABLE
-        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(payment.totalAmountWithVat()));
+        when(paymentGateway.getPaymentByPaymentKey(PAYMENT_KEY)).thenReturn(done(payment.totalAmountWithVat()));
 
         RecoveryOutcome outcome = recoveryService.recover(PAYMENT_ID);
 
@@ -312,7 +313,7 @@ class SeatHoldPolicyConsistencyTest {
     @DisplayName("금액 불일치 격리는 이벤트를 남기지 않고 예약·그룹을 건드리지 않는다")
     void amountMismatchLeavesReservationUntouched() {
         confirmingAfterHoldExpiry();
-        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(payment.totalAmountWithVat() + 1));
+        when(paymentGateway.getPaymentByPaymentKey(PAYMENT_KEY)).thenReturn(done(payment.totalAmountWithVat() + 1));
 
         recoveryService.recover(PAYMENT_ID);
 
@@ -351,7 +352,7 @@ class SeatHoldPolicyConsistencyTest {
         reservation.expire();   // 우리 예약은 이미 끝났고
         seat.release();
         seat.hold();            // 다른 예약이 같은 좌석을 다시 HELD 로 잡은 상태
-        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(
+        when(paymentGateway.getPaymentByPaymentKey(PAYMENT_KEY)).thenReturn(
                 new TossPaymentLookupResponse(PAYMENT_KEY, ORDER_ID, pgStatus, "CARD", payment.totalAmountWithVat(), "KRW"));
 
         RecoveryOutcome outcome = recoveryService.recover(PAYMENT_ID);
@@ -376,7 +377,7 @@ class SeatHoldPolicyConsistencyTest {
         reservation.expire();
         seat.release();
         group.expire();
-        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(
+        when(paymentGateway.getPaymentByPaymentKey(PAYMENT_KEY)).thenReturn(
                 new TossPaymentLookupResponse(PAYMENT_KEY, ORDER_ID, "CANCELED", "CARD", payment.totalAmountWithVat(), "KRW"));
 
         RecoveryOutcome outcome = recoveryService.recover(PAYMENT_ID);
@@ -395,7 +396,7 @@ class SeatHoldPolicyConsistencyTest {
         seat.release(); // 드리프트: 예약 PENDING 인데 좌석이 HELD 가 아니다(진입 검증은 통과)
         int amount = payment.totalAmountWithVat();
         when(paymentGateway.confirm(PAYMENT_KEY, ORDER_ID, amount, "confirm:" + ORDER_ID)).thenReturn(done(amount));
-        when(paymentGateway.getPaymentByOrderId(ORDER_ID)).thenReturn(done(amount));
+        when(paymentGateway.getPaymentByPaymentKey(PAYMENT_KEY)).thenReturn(done(amount));
         PaymentApiController controller = new PaymentApiController(
                 new PaymentService(mock(PaymentPreparationService.class),
                         new PaymentQueryService(paymentRepository, reservationRepository),

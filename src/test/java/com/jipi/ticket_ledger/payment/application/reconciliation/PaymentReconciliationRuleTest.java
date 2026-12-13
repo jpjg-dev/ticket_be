@@ -116,7 +116,7 @@ class PaymentReconciliationRuleTest {
 
     private static Payment confirming() {
         Payment payment = ready();
-        payment.confirming(NOW);
+        payment.confirming("pay-key", NOW);
         return payment;
     }
 

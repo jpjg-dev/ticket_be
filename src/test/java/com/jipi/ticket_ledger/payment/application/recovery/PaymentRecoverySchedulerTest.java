@@ -24,7 +24,7 @@ class PaymentRecoverySchedulerTest {
 
     @BeforeEach
     void setUpSchedulerProperties() {
-        PaymentRecoverySchedulerProperties properties = new PaymentRecoverySchedulerProperties(60_000L, 20, 60_000L);
+        PaymentRecoverySchedulerProperties properties = new PaymentRecoverySchedulerProperties(60_000L, 20, 60_000L, Duration.ofMinutes(30));
         scheduler = new PaymentRecoveryScheduler(paymentRecoveryService, circuitState, properties);
     }
 
