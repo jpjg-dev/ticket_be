@@ -138,7 +138,7 @@
 - [x] 승인 회로가 OPEN이면 `READY`를 `CONFIRMING`으로 바꾸기 전에 `503`으로 거절합니다.
 - [x] 승인 permit 획득 후 결과가 불명이면 `CONFIRMING`을 유지해 보정 대상으로 남깁니다.
 - [x] PG 일반 4xx 거절은 Circuit Breaker 실패율에 포함하지 않습니다.
-- [x] #105 존재하지 않는 `paymentKey`(승인·조회 모두 404 `NOT_FOUND_PAYMENT`)면 `FAILED`로 끝내고 좌석을 풉니다.
+- [x] #105 존재하지 않는 `paymentKey`(승인 404 `NOT_FOUND_PAYMENT`·`NOT_FOUND_PAYMENT_SESSION`, 조회 404 `NOT_FOUND_PAYMENT`)면 `FAILED`로 끝내고 좌석을 풉니다.
 - [x] #105 다른 주문의 `paymentKey`면 우리 결제만 `FAILED`로 끝내고 그 결제는 취소·환불하지 않습니다.
 - [x] #105 `CONFIRMING` 재진입은 같은 `paymentKey`만 허용하고, 다른 키는 PG 호출 없이 `409`입니다.
 - [x] #105 `..`, `/`, `%`, 제어문자처럼 조회 주소를 바꾸거나 저장할 수 없는 결제키는 `400`입니다.
