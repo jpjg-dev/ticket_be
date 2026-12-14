@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpResponse;
@@ -79,6 +80,7 @@ class ConfirmingPaymentKeyRecoveryTest {
     private static final String KEY = "pay-key-105";
     private static final int AMOUNT = 11000;
     private static final String NOT_FOUND_PAYMENT = "{\"code\":\"NOT_FOUND_PAYMENT\",\"message\":\"존재하지 않는 결제 정보 입니다.\"}";
+    private static final String NOT_FOUND_SESSION = "{\"code\":\"NOT_FOUND_PAYMENT_SESSION\",\"message\":\"결제 시간이 만료되어 결제 진행 데이터가 존재하지 않습니다.\"}";
     private static final String CONFIRM = "POST /v1/payments/confirm";
     private static final String LOOKUP_KEY = "GET /v1/payments/" + KEY;
     private static final String LOOKUP_ORDER = "GET /v1/payments/orders/" + ORDER_ID;
@@ -149,10 +151,11 @@ class ConfirmingPaymentKeyRecoveryTest {
         when(reservationRepository.findByReservationGroupIdWithSeat(GROUP_ID)).thenReturn(List.of(reservation));
     }
 
-    @Test
-    @DisplayName("가짜 paymentKey: 승인도 조회도 404 NOT_FOUND_PAYMENT 면 바로 FAILED 로 끝내고 좌석을 푼다")
-    void unknownPaymentKeyFailsAndReleasesSeat() {
-        pg.put(CONFIRM, error(404, NOT_FOUND_PAYMENT));
+    @ParameterizedTest(name = "승인 응답 {0}")
+    @ValueSource(strings = {NOT_FOUND_PAYMENT, NOT_FOUND_SESSION})
+    @DisplayName("가짜 paymentKey: 승인이 404 없는 결제·세션이고 조회도 404 NOT_FOUND_PAYMENT 면 바로 FAILED 로 끝내고 좌석을 푼다")
+    void unknownPaymentKeyFailsAndReleasesSeat(String confirmBody) {
+        pg.put(CONFIRM, error(404, confirmBody));
         pg.put(LOOKUP_KEY, error(404, NOT_FOUND_PAYMENT));
         pg.put(LOOKUP_ORDER, error(404, NOT_FOUND_PAYMENT));
 
@@ -241,6 +244,7 @@ class ConfirmingPaymentKeyRecoveryTest {
                 Arguments.of("429", error(429, "{\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"\"}")),
                 Arguments.of("500", error(500, "{\"code\":\"FAILED_PAYMENT_INTERNAL_SYSTEM_PROCESSING\",\"message\":\"\"}")),
                 Arguments.of("404 다른 코드", error(404, "{\"code\":\"NOT_FOUND\",\"message\":\"존재하지 않는 정보 입니다.\"}")),
+                Arguments.of("조회의 404 NOT_FOUND_PAYMENT_SESSION(승인 API 전용 코드)", error(404, NOT_FOUND_SESSION)),
                 Arguments.of("404 빈 본문", error(404, "")),
                 Arguments.of("404 JSON 아님", error(404, "<html>Not Found</html>")),
                 Arguments.of("404 JSON 배열", error(404, "[]")),

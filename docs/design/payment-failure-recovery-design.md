@@ -128,7 +128,7 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
 | `READY` / `IN_PROGRESS` / `WAITING_FOR_DEPOSIT` | - | - | `RETRY_LATER`: `CONFIRMING` 유지 후 다음 주기 재조회 |
 | `ABORTED` / `EXPIRED` / `CANCELED` | - | - | `FAIL`: `CONFIRMING -> FAILED` + 좌석 release |
 | 알 수 없는 상태 | - | - | `HOLD_MANUAL(UNKNOWN_PG_STATUS)`: 동일하게 `CONFIRM_REVIEW` 격리 |
-| 404 `NOT_FOUND_PAYMENT` | 저장된 결제키 있음 + (승인 API도 같은 응답 또는 승인 요청 후 40분 경과) | - | `FAIL`: `CONFIRMING -> FAILED` + 좌석 release(`RecoveryPolicy.canFailAsNotFound`) |
+| 404 `NOT_FOUND_PAYMENT` | 저장된 결제키 있음 + (승인 API도 404 `NOT_FOUND_PAYMENT`·`NOT_FOUND_PAYMENT_SESSION` 또는 승인 요청 후 40분 경과) | - | `FAIL`: `CONFIRMING -> FAILED` + 좌석 release(`RecoveryPolicy.canFailAsNotFound`) |
 | 404 `NOT_FOUND_PAYMENT` | 위 조건에 안 맞음 | - | 보류, 다음 주기 |
 | 불명(PG 미응답, 인증 오류, 429, 5xx, 다른 4xx, 해석할 수 없는 본문) | - | - | 보류, 다음 주기 |
 
@@ -154,7 +154,8 @@ status = CANCELING  AND canceling_at  < now - grace   // cancel 배치
   - 사유 값은 `V10__add_pg_amount_mismatch_review_reason.sql`에서 CHECK에 추가했습니다.
 - **다른 주문의 결제키(#105)**: 승인 요청과 재진입은 저장된 키로만 하고 PG 결제의 주문번호는 바뀌지 않으므로, 저장된 키가 다른 주문의 결제라면 우리 주문이 그 키로 승인됐을 수 없습니다. 그래서 우리 결제만 실패로 끝냅니다. 그 결제는 다른 사람의 것이므로 환불 분기를 타지 않습니다.
 - **존재하지 않는 결제(#105)**: 승인된 결제를 `FAILED`로 만들지 않도록 조회 404 하나로는 끝내지 않습니다.
-  - 확정으로 보는 응답은 HTTP 404이면서 본문 코드가 `NOT_FOUND_PAYMENT`인 경우뿐입니다([토스 에러 코드](https://docs.tosspayments.com/reference/error-codes)).
+  - 확정으로 보는 응답은 HTTP 404이면서 본문 코드가 `NOT_FOUND_PAYMENT`인 경우뿐입니다([토스 에러 코드](https://docs.tosspayments.com/reference/error-codes)). 승인 API는 승인 전용 코드인 `NOT_FOUND_PAYMENT_SESSION`도 포함합니다.
+  - 테스트 키로 가짜 결제키를 호출하면 승인은 `NOT_FOUND_PAYMENT_SESSION`, 결제키 조회는 `NOT_FOUND_PAYMENT`로 답했습니다(2026-12-14 실측).
   - 토스 문서는 두 조회 API를 "승인된 결제"의 조회로 설명하고, 승인 전 결제도 조회되는지는 정하지 않습니다. 승인 타임아웃 직후의 404는 아직 처리 중이라는 뜻일 수 있습니다.
   - 그래서 승인 API도 같은 키를 없는 결제라고 답했거나, 승인 요청 후 `payment.recovery-scheduler.payment-not-found-fail-after`(40분)가 지나 더는 승인될 수 없을 때만 끝냅니다. 토스 문서의 유효 시간은 승인 API 설명이 10분, `EXPIRED` 상태 설명이 30분이라, 긴 쪽에 마지막 순간에 받은 승인의 처리 시간 여유 10분을 더했습니다.
   - 결제키는 조회 주소의 경로에 들어갑니다. `..`이나 `/`처럼 주소를 바꾸는 값은 조회가 확정 응답을 받지 못하므로 승인 요청에서 `400`으로 거절합니다(`ConfirmPaymentRequest`).
